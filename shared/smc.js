@@ -215,3 +215,35 @@ export function smcLastBarSignals(smc) {
     smcSwingTrend: smc.swingTrend, smcInternalTrend: smc.internalTrend,
   };
 }
+
+/**
+ * Vùng hỗ trợ SMC tại giá hiện tại (dùng cho bộ lọc):
+ *  - Order Block TĂNG còn hiệu lực (chưa bị giá thủng đáy) = vùng cầu/hỗ trợ. Xét các OB đang VẼ trên biểu đồ:
+ *    `count` OB nội bộ gần nhất + `count` OB swing gần nhất (mặc định 5, như cài đặt biểu đồ).
+ *  - FVG tăng chưa bị lấp.
+ *  - Vị trí trong biên swing (trailing top/bottom): < 50% = vùng Discount (giá rẻ), > 50% = Premium.
+ */
+export function smcSupport(smc, price, { count = 5, nearPct = 3 } = {}) {
+  const obs = [
+    ...smc.internalOBs.slice(0, count).filter((o) => o.bias === BULLISH).map((o) => ({ ...o, kind: 'OB nội bộ' })),
+    ...smc.swingOBs.slice(0, count).filter((o) => o.bias === BULLISH).map((o) => ({ ...o, kind: 'OB swing' })),
+  ];
+  let best = null;
+  for (const o of obs) {
+    // OB tăng còn hiệu lực luôn nằm dưới hoặc quanh giá; khoảng cách = % từ giá xuống đỉnh OB (0 nếu giá trong OB)
+    const dist = price > o.high ? ((price - o.high) / price) * 100 : price >= o.low ? 0 : null;
+    if (dist === null) continue;
+    if (!best || dist < best.dist || (dist === best.dist && o.kind === 'OB swing')) best = { ...o, dist };
+  }
+  const fvg = smc.fvgs.find((g) => g.bias === BULLISH && price >= g.bottom && price <= g.top) || null;
+  const { top, bottom } = smc.trailing;
+  const zonePct = Number.isFinite(top) && Number.isFinite(bottom) && top > bottom ? ((price - bottom) / (top - bottom)) * 100 : null;
+  const r2 = (v) => (v === null || v === undefined ? null : Math.round(v * 100) / 100);
+  return {
+    smcSupKind: best?.kind ?? null, smcSupLow: r2(best?.low), smcSupHigh: r2(best?.high), smcSupDist: r2(best?.dist),
+    smcInBullOB: !!best && best.dist === 0,
+    smcNearBullOB: !!best && best.dist <= nearPct,
+    smcInBullFVG: !!fvg,
+    smcZonePct: r2(zonePct), smcDiscount: zonePct !== null && zonePct < 50,
+  };
+}

@@ -9,7 +9,7 @@ import { config } from './config.js';
  * - Cache ra đĩa để khởi động lại không phải tải lại ~1.500 mã.
  */
 const FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data/daily.json');
-const DAYS = 420;
+const DAYS = 730; // = lịch sử biểu đồ khung Ngày => SMC/EMA/RSI của bộ lọc khớp đúng với biểu đồ
 const WEEK_DAYS = 6 * 365; // ~310 tuần: đủ cho MA200 tuần
 
 /** Thứ Hai (00:00 UTC, như mốc nến tuần của DNSE) của tuần hiện tại theo giờ VN */
@@ -55,6 +55,7 @@ export class DailyStore {
     try {
       const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
       const first = Object.values(j.bars)[0];
+      if (j.days !== DAYS) { this.log.info(`[daily] cache ${j.days || 420} ngày ≠ ${DAYS} ngày → tải lại`); return; }
       if (!first?.o || !first?.w) { this.log.info('[daily] cache định dạng cũ (thiếu giá mở cửa/nến tuần) → tải lại'); return; }
       this.asOf = j.asOf;
       for (const [s, b] of Object.entries(j.bars)) this.bars.set(s, b);
@@ -64,7 +65,7 @@ export class DailyStore {
 
   saveCache() {
     fs.mkdirSync(path.dirname(FILE), { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify({ asOf: this.asOf, bars: Object.fromEntries(this.bars) }));
+    fs.writeFileSync(FILE, JSON.stringify({ asOf: this.asOf, days: DAYS, bars: Object.fromEntries(this.bars) }));
   }
 
   async fetchOne(sym, today) {

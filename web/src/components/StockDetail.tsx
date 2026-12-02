@@ -189,6 +189,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const [ewRes, setEwRes] = useState<EwResult | null>(null);
   const prevEw = useRef<EwResult | null>(null);
   const lastLegendAt = useRef(0);
+  const legendFilled = useRef(false);
   const prevBtr = useRef<BtResult | null>(null);
   /** Khoảng trống bên phải biểu đồ: Ahmad PRO vẽ vùng MUA/BÁN & mục tiêu ra phía tương lai */
   const rightPad = () => (opts.current.ewS.enabled ? Math.round(opts.current.ewS.zoneWidth * 1.6) + 14 : 5);
@@ -447,8 +448,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     lgStore.bump(); // chú thích OHLC/MA trên biểu đồ: cập nhật ngay, rẻ
     // giá trị trên các nút MA/chỉ báo: tối đa 1 lần/giây và chỉ khi đổi
     const nowMs = Date.now();
-    if (fit || nowMs - lastLegendAt.current > 1000) {
-      lastLegendAt.current = nowMs;
+    const lgReady = Object.values(lg).some((v) => v !== null && v !== undefined);
+    if (fit || nowMs - lastLegendAt.current > 1000 || (lgReady && !legendFilled.current)) {
+      lastLegendAt.current = nowMs; legendFilled.current = lgReady;
       setLegend((old) => { const ks = Object.keys(lg); return ks.length === Object.keys(old).length && ks.every((k) => old[k] === lg[k]) ? old : lg; });
     }
     if (fit) { x.chart.timeScale().fitContent(); }

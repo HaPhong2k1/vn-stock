@@ -22,6 +22,10 @@ const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
   { key: 'ema', label: 'EMA9 cắt lên EMA21', hint: 'EMA9 vượt EMA21 phiên này', test: (m) => m.ema9CrossUp },
   { key: 'emaUp', label: '🟢 EMA10 cắt lên EMA20 (BUY)', hint: 'Chiến lược EMA cross (che_trader): EMA10 vượt EMA20 phiên này', test: (m) => m.emaCrossUp },
   { key: 'emaDown', label: '🔴 EMA10 cắt xuống EMA20 (SELL)', hint: 'EMA10 xuống dưới EMA20 phiên này', test: (m) => m.emaCrossDown },
+  { key: 'smcSupport', label: '◆ SMC: Giá trong vùng hỗ trợ (OB tăng)', hint: 'Khung NGÀY: giá hiện tại nằm TRONG một Order Block tăng còn hiệu lực (vùng cầu, hộp xanh trên biểu đồ SMC — 5 OB nội bộ + 5 OB swing gần nhất)', test: (m) => m.smcInBullOB },
+  { key: 'smcNearSup', label: '◆ SMC: Gần vùng hỗ trợ (≤ 3%)', hint: 'Khung NGÀY: giá trong OB tăng hoặc cách đỉnh OB tăng gần nhất tối đa 3% (sắp về vùng hỗ trợ)', test: (m) => m.smcNearBullOB },
+  { key: 'smcDiscount', label: '◆ SMC: Vùng Discount', hint: 'Giá nằm nửa dưới biên swing hiện tại (dưới mức cân bằng 50%) — vùng "giá rẻ" theo SMC', test: (m) => m.smcDiscount },
+  { key: 'smcFvg', label: '◆ SMC: Trong FVG tăng', hint: 'Giá đang lấp vào một Fair Value Gap tăng chưa bị lấp hết (hỗ trợ phụ)', test: (m) => m.smcInBullFVG },
   { key: 'smcChochUp', label: '◆ SMC: CHoCH tăng', hint: 'Smart Money Concepts (LuxAlgo): đổi cấu trúc sang tăng ở phiên này', test: (m) => m.smcBullChoch },
   { key: 'smcBosUp', label: '◆ SMC: BOS tăng', hint: 'Phá vỡ cấu trúc tăng (tiếp diễn) ở phiên này', test: (m) => m.smcBullBos },
   { key: 'smcTrendUp', label: '◆ SMC: xu hướng swing tăng', hint: 'Cấu trúc swing gần nhất là tăng', test: (m) => m.smcSwingTrend === 1 },
@@ -44,6 +48,9 @@ const COLS: Col[] = [
   { k: 'ma50', label: 'MA50', fmt: (m) => n2(m.ma50) },
   { k: 'wMa200', label: 'MA200 tuần', fmt: (m) => n2(m.wMa200) },
   { k: 'distWMa200', label: '% vs MA200T', fmt: (m) => n2(m.distWMa200), cls: (m) => pcCls(m.distWMa200) },
+  { k: 'smcSupHigh', label: 'Hỗ trợ SMC', fmt: (m) => (m.smcSupLow === null || m.smcSupHigh === null ? '—' : `${m.smcSupLow.toFixed(2)}–${m.smcSupHigh.toFixed(2)}`) },
+  { k: 'smcSupDist', label: '% tới HT', fmt: (m) => (m.smcSupDist === null ? '—' : m.smcSupDist === 0 ? 'trong OB' : m.smcSupDist.toFixed(2)), cls: (m) => (m.smcSupDist === 0 ? 'c-up' : '') },
+  { k: 'smcZonePct', label: 'Biên swing %', fmt: (m) => (m.smcZonePct === null ? '—' : m.smcZonePct.toFixed(0)), cls: (m) => (m.smcZonePct === null ? '' : m.smcZonePct < 50 ? 'c-up' : 'c-down') },
   { k: 'rsi14', label: 'RSI14', fmt: (m) => n2(m.rsi14), cls: (m) => (m.rsi14 === null ? '' : m.rsi14 < 30 ? 'c-floor' : m.rsi14 > 70 ? 'c-ceil' : '') },
   { k: 'macdHist', label: 'MACD hist', fmt: (m) => n2(m.macdHist), cls: (m) => pcCls(m.macdHist) },
   { k: 'totVol', label: 'KL', fmt: (m) => fmtBig(m.totVol) },
@@ -158,6 +165,7 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
                   {m.ema9CrossUp && <span className="tag">EMA9↑</span>}
                   {m.emaCrossUp && <span className="tag buy">BUY · EMA10↑20</span>}
                   {m.emaCrossDown && <span className="tag sell">SELL · EMA10↓20</span>}
+                  {m.smcInBullOB && <span className="tag buy" title={`${m.smcSupKind}: ${m.smcSupLow}–${m.smcSupHigh}`}>HT SMC</span>}
                   {m.smcBullChoch && <span className="tag buy">CHoCH↑</span>}
                   {m.smcBearChoch && <span className="tag sell">CHoCH↓</span>}
                   {m.smcBullBos && <span className="tag">BOS↑</span>}

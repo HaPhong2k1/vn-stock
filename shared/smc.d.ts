@@ -14,3 +14,7 @@ export interface SmcResult {
 export const SMC_DEFAULTS: Record<string, unknown>;
 export function computeSMC(bars: { time: number; open: number; high: number; low: number; close: number }[], opts?: Record<string, unknown>): SmcResult;
 export function smcLastBarSignals(smc: SmcResult): Record<string, boolean | number>;
+export function smcSupport(smc: SmcResult, price: number, opts?: { count?: number; nearPct?: number }): {
+  smcSupKind: string | null; smcSupLow: number | null; smcSupHigh: number | null; smcSupDist: number | null;
+  smcInBullOB: boolean; smcNearBullOB: boolean; smcInBullFVG: boolean; smcZonePct: number | null; smcDiscount: boolean;
+};

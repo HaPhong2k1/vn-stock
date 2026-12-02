@@ -31,7 +31,7 @@ for s in syms:
     if s not in rows: continue
     m = rows[s]
     st = get(f'{API}/api/stock/{s}')
-    j = get(f'https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?symbol={s}&resolution=1D&from={now-420*86400}&to={now}')
+    j = get(f'https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?symbol={s}&resolution=1D&from={now-730*86400}&to={now}')
     # ngoài phiên (cuối tuần/ngày lễ): nến ngày cuối của DNSE đã là phiên gần nhất => không cộng thêm giá hiện tại
     closed_day = datetime.datetime.utcfromtimestamp(now + 7*3600).weekday() >= 5
     idx = [i for i,t in enumerate(j['t']) if vnd(t) < today]

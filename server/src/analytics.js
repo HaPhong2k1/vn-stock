@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { sma, ema, rsi, macd, bollinger } from '../../shared/indicators.js';
-import { computeSMC, smcLastBarSignals } from '../../shared/smc.js';
+import { computeSMC, smcLastBarSignals, smcSupport } from '../../shared/smc.js';
 import { emaTV } from '../../shared/strategy.js';
 import { todayStarted, vnDate, weekStarted } from './daily.js';
 import { isTradingActive } from './market-hours.js';
@@ -44,7 +44,8 @@ export class Analytics extends EventEmitter {
     // nến ngày đầy đủ cho SMC (nến hôm nay từ realtime)
     const bars = h.c.map((c, i) => ({ time: h.t[i], open: h.o ? h.o[i] : h.c[i - 1] ?? c, high: h.h[i], low: h.l[i], close: c }));
     if (live) bars.push({ time: Math.floor(Date.now() / 1000), open: st.open || st.last, high: st.high || st.last, low: st.low || st.last, close: st.last });
-    const smc = smcLastBarSignals(computeSMC(bars));
+    const smcR = computeSMC(bars);
+    const smc = { ...smcLastBarSignals(smcR), ...smcSupport(smcR, closes[closes.length - 1]) };
     const ef = emaTV(closes, 10), es = emaTV(closes, 20);
     // --- Khung TUẦN: MA200 tuần = 199 tuần đã đóng + giá hiện tại (tuần đang chạy)
     const wc = h.w?.c || [];

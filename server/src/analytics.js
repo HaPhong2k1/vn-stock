@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { sma, ema, rsi, macd, bollinger } from '../../shared/indicators.js';
 import { computeSMC, smcLastBarSignals, smcSupport } from '../../shared/smc.js';
+import { computeEW } from '../../shared/ewave.js';
 import { emaTV } from '../../shared/strategy.js';
 import { todayStarted, vnDate, weekStarted } from './daily.js';
 import { isTradingActive } from './market-hours.js';
@@ -18,6 +19,7 @@ export class Analytics extends EventEmitter {
     super();
     this.store = store; this.daily = daily; this.log = log;
     this.metrics = new Map();
+    this.ewCache = new Map(); // Ahmad PRO: kết quả gần nhất mỗi mã (tính lại ≤ 5 giây/lần)
     this.dirty = new Set();
     this.signals = []; // nhật ký tín hiệu trong ngày
     this.signalDay = vnDate();
@@ -42,8 +44,8 @@ export class Analytics extends EventEmitter {
     const closes = live ? [...h.c, st.last] : h.c;
     const vols = live ? [...h.v, st.totVol] : h.v;
     // nến ngày đầy đủ cho SMC (nến hôm nay từ realtime)
-    const bars = h.c.map((c, i) => ({ time: h.t[i], open: h.o ? h.o[i] : h.c[i - 1] ?? c, high: h.h[i], low: h.l[i], close: c }));
-    if (live) bars.push({ time: Math.floor(Date.now() / 1000), open: st.open || st.last, high: st.high || st.last, low: st.low || st.last, close: st.last });
+    const bars = h.c.map((c, i) => ({ time: h.t[i], open: h.o ? h.o[i] : h.c[i - 1] ?? c, high: h.h[i], low: h.l[i], close: c, volume: h.v[i] }));
+    if (live) bars.push({ time: Math.floor(Date.now() / 1000), open: st.open || st.last, high: Math.max(st.high || st.last, st.last), low: Math.min(st.low || st.last, st.last), close: st.last, volume: st.totVol });
     const smcR = computeSMC(bars);
     const smc = { ...smcLastBarSignals(smcR), ...smcSupport(smcR, closes[closes.length - 1]) };
     const ef = emaTV(closes, 10), es = emaTV(closes, 20);
@@ -55,6 +57,15 @@ export class Analytics extends EventEmitter {
     const wn = wCloses.length - 1;
     const wma200 = sma(wCloses, 200);
     const wMa = wn >= 0 ? wma200[wn] : null, wMaPrev = wn > 0 ? wma200[wn - 1] : null;
+    // --- Ahmad PRO (Elliott Wave Analyzer Pro) khung Ngày, cài đặt mặc định như biểu đồ; tính lại tối đa 5 giây/lần mỗi mã
+    let ewc = this.ewCache.get(sym);
+    if (!ewc || Date.now() - ewc.at > 5000 || ewc.n !== bars.length) {
+      const r = computeEW(bars, {}, { d: bars, w: wCloses.map((c) => ({ close: c })) });
+      const lo = r.buyBot !== null && r.buyTop !== null ? Math.min(r.buyBot, r.buyTop) : null, hi = lo !== null ? Math.max(r.buyBot, r.buyTop) : null;
+      ewc = { at: Date.now(), n: bars.length, v: { ewSig: r.sig, ewRec: r.rec, ewPat: r.pat, ewDir: r.dir, ewConf: r.conf, ewScore: r2(r.score),
+        ewBuyLow: r2(lo), ewBuyHigh: r2(hi), ewTarget: r2(r.tgt1), ewStop: r2(r.stp), ewSellLow: r2(r.sellBot), ewSellHigh: r2(r.sellTop) } };
+      this.ewCache.set(sym, ewc);
+    }
     const n = closes.length - 1;
     const ma10 = sma(closes, 10), ma20 = sma(closes, 20), ma50 = sma(closes, 50), ma200 = sma(closes, 200);
     const e9 = ema(closes, 9), e21 = ema(closes, 21);
@@ -96,6 +107,7 @@ export class Analytics extends EventEmitter {
       emaCrossUp: n > 0 && ef[n] > es[n] && ef[n - 1] <= es[n - 1],
       emaCrossDown: n > 0 && ef[n] < es[n] && ef[n - 1] >= es[n - 1],
       ...smc,
+      ...ewc.v,
       goldenCross: ma50[n] !== null && ma200[n - 1] !== null && ma50[n - 1] <= ma200[n - 1] && ma50[n] > ma200[n],
       u: Date.now(),
     };

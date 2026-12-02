@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
+import { prefetchCandles, cancelPrefetch, getCandles, lastRes } from '../lib/candleCache';
 import { useStock } from '../lib/hooks';
 import { fmtPrice, fmtVol, priceClass } from '../lib/format';
 
@@ -38,7 +39,7 @@ export const Row = memo(function Row({ sym, top, watched, onPick, onToggleWatch 
   };
   return (
     <div className="row" ref={ref} style={{ top }}>
-      <div className={`cell sym ${lastCls}`} onClick={() => onPick(sym)} title="Xem chi tiết">
+      <div className={`cell sym ${lastCls}`} onClick={() => onPick(sym)} onMouseEnter={() => prefetchCandles(sym)} onMouseLeave={cancelPrefetch} onPointerDown={() => { getCandles(sym, lastRes()).catch(() => {}); }} title="Xem chi tiết">
         <button className={`star ${watched ? 'on' : ''}`} onClick={(e) => { e.stopPropagation(); onToggleWatch(sym); }}>★</button>
         {sym}
       </div>

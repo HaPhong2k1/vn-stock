@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createChart, type IChartApi, type ISeriesApi, type SeriesMarker, type UTCTimestamp, LineStyle, PriceScaleMode } from 'lightweight-charts';
 import { sma, rsi, macd, bollinger, crossUp, crossDown } from '../../../shared/indicators.js';
 import { useStock } from '../lib/hooks';
@@ -19,6 +19,7 @@ import { SidePanel } from './SidePanel';
 import { EwPanel } from './EwPanel';
 import { computeEW, EW_DEFAULTS, type EwOptions, type EwResult } from '../../../shared/ewave.js';
 import { drawEW } from '../lib/ewDraw';
+import { getCandles, lastRes } from '../lib/candleCache';
 import { TimeMap, renderDrawing, hitDrawing, dragHandle, moveDrawing, makeDrawing, toolName, toolPts, hasText, canFill, canExtend, loadDrawings, saveDrawings, type DCtx, type Drawing, type Pt, type Tool } from '../lib/drawings';
 
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return d; } };
@@ -108,7 +109,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [search]);
-  const [res, setRes] = useState<string>('1D');
+  const [res, setRes] = useState<string>(() => (RES.some(([k]) => k === lastRes()) ? lastRes() : '1D'));
+  useEffect(() => { try { localStorage.setItem('chartRes', res); } catch { /* */ } }, [res]);
   const [ov, setOv] = useState(() => load('chartOv', { ma6: false, ma10: false, ma20: true, ma50: true, ma200: false, bb: false, signals: true }));
   useEffect(() => saveLS('chartOv', ov), [ov]);
   const [osc, setOsc] = useState<string>(() => { try { return localStorage.getItem('osc') || 'rsi'; } catch { return 'rsi'; } });
@@ -123,7 +125,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const [oscAuto, setOscAuto] = useState(true); // khung dưới: tự khớp thang giá với dữ liệu trên màn hình
   const [sideOpen, setSideOpen] = useState(() => { try { return localStorage.getItem('sideOpen') !== '0'; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem('sideOpen', sideOpen ? '1' : '0'); } catch { /* */ } }, [sideOpen]);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // Chú thích OHLC/MA cập nhật qua kho riêng => rê chuột & lệnh khớp KHÔNG dựng lại cả màn biểu đồ
+  const hoverIdx = useRef<number | null>(null);
+  const lgStore = useMemo(() => { let v = 0; const ls = new Set<() => void>(); return { get: () => v, sub: (f: () => void) => { ls.add(f); return () => ls.delete(f); }, bump: () => { v++; ls.forEach((f) => f()); } }; }, []);
   // Kích thước kéo giãn được: chiều cao khung dao động, bề rộng bảng phụ
   const [oscH, setOscH] = useState(() => { try { return +(localStorage.getItem('oscH') || 0) || 140; } catch { return 140; } });
   useEffect(() => { try { localStorage.setItem('oscH', String(oscH)); } catch { /* */ } }, [oscH]);
@@ -163,6 +167,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const hoverRef = useRef<string | null>(null);
   const drawCv = useRef<HTMLCanvasElement>(null);
   const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [legend, setLegend] = useState<Partial<Record<string, number | null>>>({});
   const el = useRef<HTMLDivElement>(null);
@@ -182,6 +187,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   useEffect(() => saveLS('ew', ewS), [ewS]);
   const [ewOpen, setEwOpen] = useState(false);
   const [ewRes, setEwRes] = useState<EwResult | null>(null);
+  const prevEw = useRef<EwResult | null>(null);
+  const lastLegendAt = useRef(0);
+  const prevBtr = useRef<BtResult | null>(null);
   /** Khoảng trống bên phải biểu đồ: Ahmad PRO vẽ vùng MUA/BÁN & mục tiêu ra phía tương lai */
   const rightPad = () => (opts.current.ewS.enabled ? Math.round(opts.current.ewS.zoneWidth * 1.6) + 14 : 5);
   const ewHtf = useRef<{ sym: string; d: Bar[]; w: Bar[] }>({ sym: '', d: [], w: [] });
@@ -276,9 +284,10 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     c.subscribeCrosshairMove((param) => {
       cancelAnimationFrame(rafL);
       rafL = requestAnimationFrame(() => {
-        if (!param.time || param.logical === undefined) { setHoverIdx(null); return; }
+        if (!param.time || param.logical === undefined) { if (hoverIdx.current !== null) { hoverIdx.current = null; lgStore.bump(); } return; }
         const i = Math.round(param.logical as number);
-        setHoverIdx(bars.current[i] ? i : null);
+        const ni = bars.current[i] ? i : null;
+        if (ni !== hoverIdx.current) { hoverIdx.current = ni; lgStore.bump(); }
       });
     });
     c.subscribeClick((param) => {
@@ -420,9 +429,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
       const cut = (a: Bar[]) => a.filter((v) => v.time <= lastT);
       ew = computeEW(b, ewS, { d: curRes === '1D' ? b : cut(hv.d), w: curRes === '1W' ? b : cut(hv.w) });
     }
-    setEwRes(ew);
+    if (ew || prevEw.current) { prevEw.current = ew; setEwRes(ew); }
     drawState.current = { smc, idx: fpIdx, fill: btr ? { fast: btr.emaFast, slow: btr.emaSlow } : null, fp: fpd, ew };
-    setBtRes(btr);
+    if (btr || prevBtr.current) { prevBtr.current = btr; setBtRes(btr); } // chỉ dựng lại giao diện khi đang dùng backtest
     requestAnimationFrame(() => redrawRef.current());
     legendLines.current = [
       ...MAS.filter((m) => ov[m.k]).map((m) => ({ label: `MA${m.n}`, color: m.color, values: maVals[m.k] })),
@@ -433,7 +442,15 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
       }),
     ];
     const n = b.length - 1;
-    setLegend({ ...Object.fromEntries(MAS.map((m) => [m.k, maVals[m.k][n]])), ...indLegend, osc: oscR ? oscR.lines[0].values[n] : null });
+    const lg: Record<string, number | null> = { ...Object.fromEntries(MAS.map((m) => [m.k, maVals[m.k][n]])), ...indLegend, osc: oscR ? oscR.lines[0].values[n] : null };
+    // chỉ cập nhật khi giá trị đổi (tránh dựng lại cả màn biểu đồ mỗi lệnh khớp)
+    lgStore.bump(); // chú thích OHLC/MA trên biểu đồ: cập nhật ngay, rẻ
+    // giá trị trên các nút MA/chỉ báo: tối đa 1 lần/giây và chỉ khi đổi
+    const nowMs = Date.now();
+    if (fit || nowMs - lastLegendAt.current > 1000) {
+      lastLegendAt.current = nowMs;
+      setLegend((old) => { const ks = Object.keys(lg); return ks.length === Object.keys(old).length && ks.every((k) => old[k] === lg[k]) ? old : lg; });
+    }
     if (fit) { x.chart.timeScale().fitContent(); }
   }, []);
 
@@ -456,7 +473,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   useEffect(() => {
     if (!ewS.enabled) return;
     let dead = false;
-    const get = (r: string) => fetch(`/api/candles?symbol=${sym}&resolution=${r}`).then((x) => x.json()).then((a) => (Array.isArray(a) ? a : []));
+    const get = (r: string) => getCandles(sym, r).catch(() => [] as Bar[]);
     const loadHtf = () => Promise.all([get('1D'), get('1W')]).then(([d, w]) => { if (!dead) { ewHtf.current = { sym, d, w }; render(); } }).catch(() => {});
     loadHtf();
     const t = setInterval(loadHtf, 60_000);
@@ -734,25 +751,22 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
 
   useEffect(() => {
     let dead = false;
-    setErr('');
-    const to = Math.floor(Date.now() / 1000);
-    fetch(`/api/candles?symbol=${sym}&resolution=${res}&from=${to - SPAN[res] * 86400}&to=${to}`)
-      .then((r) => r.json())
-      .then((rows: Bar[] | { error: string }) => {
+    setErr(''); setLoading(true);
+    getCandles(sym, res)
+      .then((rows: Bar[]) => {
         if (dead) return;
-        if (!Array.isArray(rows)) { setErr(rows.error); return; }
-        bars.current = rows; lastTot.current = 0;
-        render(true);
+        bars.current = rows; lastTot.current = 0; setLoading(false);
+        const fpZoom = opts.current.fpS.enabled && FP_TF[res] !== undefined;
+        render(!pendingRange.current && !fpZoom && rows.length <= 120); // chỉ fitContent khi ít nến (tránh vẽ 2 lần)
         // hiển thị khoảng ~120 nến gần nhất cho dễ nhìn
         if (pendingRange.current) { const k = pendingRange.current; pendingRange.current = null; requestAnimationFrame(() => applyRange(k)); }
         else if (opts.current.fpS.enabled && FP_TF[res] !== undefined) { fpZoomed.current = false; render(); } // footprint tự phóng to
         else if (rows.length > 120) {
           const r = { from: rows.length - 120, to: rows.length + rightPad() };
-          s.current.chart.timeScale().setVisibleLogicalRange(r);
-          requestAnimationFrame(() => { if (!s.current.dead) s.current.chart.timeScale().setVisibleLogicalRange(r); }); // sau khi biểu đồ phụ đồng bộ
+          s.current.chart.timeScale().setVisibleLogicalRange(r); s.current.chart2.timeScale().setVisibleLogicalRange(r);
         }
       })
-      .catch((e) => !dead && setErr(String(e)));
+      .catch((e) => { if (!dead) { setErr(String(e)); setLoading(false); } });
     return () => { dead = true; };
   }, [sym, res, render, applyRange]);
 
@@ -940,13 +954,14 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         )}
         {st?.ex === 'PS' && <PsPanel st={st} vn30={g.indices.get('11')?.value} />}
         {ewRes && ewS.showPnl && <EwPanel r={ewRes} offsetTop={st?.ex === 'PS' ? 170 : 0} />}
-        <OhlcLegend idx={hoverIdx ?? (replay.mode === 'on' ? replay.idx : bars.current.length - 1)} bars={bars.current} lines={legendLines.current}
+        <LiveLegend store={lgStore} get={() => hoverIdx.current ?? (replayRef.current.mode === 'on' ? replayRef.current.idx : bars.current.length - 1)} bars={bars} lines={legendLines}
           res={res} sym={sym} name={symName} ex={st?.ex === 'PS' ? 'Phái sinh' : isIndex ? 'Chỉ số' : st?.ex || ''} />
         {replay.mode === 'select' && <div className="draw-hint">⏪ Bấm vào nến để bắt đầu replay từ đó — các nến sau sẽ bị ẩn · Esc/⏪ để huỷ</div>}
         {tool !== 'cursor' && <div className="draw-hint">{toolName(tool)} — {tool === 'eraser' ? 'bấm vào hình cần xoá' : tool === 'zoom' ? 'kéo chọn khoảng thời gian cần phóng to'
           : toolPts(tool) === 'multi' ? 'bấm từng điểm, nhấp đúp hoặc Enter để kết thúc' : toolPts(tool) === 'free' ? 'giữ chuột và vẽ' : toolPts(tool) === 1 ? 'bấm 1 điểm'
           : toolPts(tool) === 2 ? 'bấm 2 điểm (hoặc kéo-thả)' : `bấm ${toolPts(tool)} điểm (${(pendingDraw.current?.pts.length || 0)}/${toolPts(tool)})`} · Esc để huỷ</div>}
         {err && <div className="err">Không tải được biểu đồ: {err}</div>}
+        {loading && !err && <div className="chart-loading"><i />Đang tải {sym} · {RES_LABEL[res]}…</div>}
       </div>
       <Splitter dir="h" onDrag={(d) => setOscH((h) => Math.max(0, Math.min(700, h - d)))} onReset={() => setOscH(140)} onEnd={() => requestAnimationFrame(() => redrawRef.current())}
         title="Kéo để chỉnh chiều cao khung chỉ báo dưới · nhấp đúp để đặt lại" />
@@ -1078,6 +1093,12 @@ function Splitter({ dir, onDrag, onReset, onEnd, title }: { dir: 'h' | 'v'; onDr
     document.body.classList.add('resizing', 'resizing-' + dir);
   };
   return <div className={`splitter ${dir}`} onPointerDown={down} onDoubleClick={() => { onReset(); onEnd?.(); }} title={title} />;
+}
+
+/** Bọc OhlcLegend: tự render lại khi kho thay đổi (không kéo theo StockDetail) */
+function LiveLegend({ store, get, bars, lines, ...rest }: { store: { get: () => number; sub: (f: () => void) => () => void }; get: () => number; bars: { current: Bar[] }; lines: { current: { label: string; color: string; values: (number | null)[] }[] }; res: string; sym: string; name: string; ex: string }) {
+  useSyncExternalStore(store.sub, store.get);
+  return <OhlcLegend idx={get()} bars={bars.current} lines={lines.current} {...rest} />;
 }
 
 /** Chú thích kiểu Fiant/TradingView: mã · khung · sàn · tên công ty, O/H/L/C, rồi giá trị các đường MA/chỉ báo tại nến dưới con trỏ */

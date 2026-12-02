@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { prefetchCandles, cancelPrefetch, getCandles, lastRes } from '../lib/candleCache';
 import { useStock } from '../lib/hooks';
 import { feed } from '../lib/feed';
 import * as I from '../../../shared/indicators.js';
@@ -32,7 +33,7 @@ function WatchRow({ s, cur, onPick }: { s: string; cur: string; onPick: (s: stri
   const pc = st?.last ? st.chgPc : 0;
   const cls = !st?.last || pc === 0 ? 'c-ref' : pc > 0 ? 'c-up' : 'c-down';
   return (
-    <div className={`wl-row${s === cur ? ' on' : ''}`} onClick={() => onPick(s)}>
+    <div className={`wl-row${s === cur ? ' on' : ''}`} onClick={() => onPick(s)} onMouseEnter={() => prefetchCandles(s)} onMouseLeave={cancelPrefetch} onPointerDown={() => { getCandles(s, lastRes()).catch(() => {}); }}>
       <b>{s}</b>
       <span className={cls}>{px ? (px >= 1000 ? px.toFixed(1) : px.toFixed(2)) : '—'}</span>
       <span className={cls}>{st?.last ? `${pc > 0 ? '+' : ''}${pc.toFixed(2)}%` : ''}</span>

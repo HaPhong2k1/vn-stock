@@ -387,3 +387,10 @@ table.mom th { color: var(--muted); font-weight: 600; }
 .ew-sig { font-size: 12px; }
 .ew-sig span, .ew-sig b { color: #fff !important; }
 @media (max-width: 700px) { .ew-panel { width: 190px; right: 62px; } }
+
+/* Biểu đồ toàn màn hình: bỏ qua dựng/vẽ phần bị che phía sau (bảng giá, thanh công cụ) => mở/chuyển mã mượt hơn */
+.app.fs > header, .app.fs > nav, .app.fs > main > :not(.detail) { content-visibility: hidden; }
+.chart-loading { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 7; display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+  border-radius: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12px; pointer-events: none; }
+.chart-loading i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--floor); animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

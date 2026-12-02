@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+
 import { feed } from './lib/feed';
 import { useGlobal } from './lib/hooks';
 import { IndexBar } from './components/IndexBar';
@@ -45,7 +46,7 @@ export default function App() {
 
   // Đăng ký realtime cho các mã của tab hiện tại + mã đang xem chi tiết
   useEffect(() => {
-    const base = view === 'board' ? syms : [];
+    const base = view === 'board' && !full ? syms : []; // toàn màn hình: bảng giá bị che => không cần nhận giá
     feed.subscribe([...base, 'VN30F1M', ...(pick ? [pick] : []), ...(full ? watch : [])]); // biểu đồ toàn màn hình: giá danh mục ở bảng phụ // VN30F1M luôn hiển thị trên thanh chỉ số
   }, [syms, pick, view, full, watch]);
 
@@ -60,7 +61,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={`app${full && pick ? ' fs' : ''}`}>
       <header>
         <div className="brand">📈 VN Stock <small>Realtime</small></div>
         <div className="views">

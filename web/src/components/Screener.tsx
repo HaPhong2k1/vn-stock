@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { prefetchCandles, cancelPrefetch, getCandles, lastRes } from '../lib/candleCache';
 import { api, type Metrics } from '../lib/api';
 import { fmtBig } from '../lib/format';
 import { loadSymbols, fold } from './SymbolSearch';
@@ -146,7 +147,7 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
           </thead>
           <tbody>
             {rows.slice(0, 2000).map((m) => (
-              <tr key={m.s} onClick={() => onPick(m.s)}>
+              <tr key={m.s} onClick={() => onPick(m.s)} onMouseEnter={() => prefetchCandles(m.s)} onMouseLeave={cancelPrefetch} onPointerDown={() => { getCandles(m.s, lastRes()).catch(() => {}); }}>
                 {COLS.map((c) => <td key={c.k} className={c.cls?.(m) || ''}>{c.fmt ? c.fmt(m) : String(m[c.k])}</td>)}
                 <td className="tags">
                   {m.ma10CrossUp && <span className="tag buy">MA10↑</span>}

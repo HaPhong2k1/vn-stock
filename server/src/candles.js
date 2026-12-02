@@ -96,7 +96,7 @@ export class Candles {
 
     if (TF[res]) {
       const tf = TF[res];
-      const [base, mins] = await Promise.all([recent ? Promise.resolve([]) : dnse(symbol, res, from, to, 30_000), this.recentMinutes(symbol)]);
+      const [base, mins] = await Promise.all([recent ? Promise.resolve([]) : dnse(symbol, res, from, to, 600_000), this.recentMinutes(symbol)]);
       if (!mins.length) return base;
       const cutoff = Math.ceil(mins[0].time / tf) * tf; // từ mốc này nến được dựng lại đầy đủ từ nến 1 phút
       const agg = aggregate(mins.filter((b) => b.time >= cutoff), tf);
@@ -104,7 +104,8 @@ export class Candles {
     }
 
     // ----- Ngày / Tuần
-    const bars = recent ? await dnse(symbol, res, from, to, 15_000) : await dnse(symbol, res, from, to, 30_000);
+    // nến ngày/tuần đã đóng không đổi trong ngày; nến hôm nay luôn ghép từ giá realtime bên dưới
+    const bars = recent ? await dnse(symbol, res, from, to, 15_000) : await dnse(symbol, res, from, to, 600_000);
     const out = bars.map((b) => ({ ...b }));
     const today = vnDate(), tDay = dayBarTime(today);
     let todayBar = null;

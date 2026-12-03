@@ -81,7 +81,10 @@ app.get('/api/footprint', async (req, res) => {
   try {
     const tf = Number(req.query.tf) || 60;
     if (!TF.has(tf)) throw Object.assign(new Error('tf không hợp lệ'), { status: 400 });
-    res.json(await ticks.footprint(String(req.query.symbol || '').toUpperCase(), tf));
+    // scope=hist&days=N: các phiên TRƯỚC (từ database, N phiên gần nhất); mặc định: phiên hôm nay
+    const scope = req.query.scope === 'hist' ? 'hist' : 'today';
+    const days = Math.min(20, Math.max(1, Number(req.query.days) || 5));
+    res.json(await ticks.footprint(String(req.query.symbol || '').toUpperCase(), tf, { scope, days }));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // Nến cho biểu đồ (DNSE + dựng lại từ nến 1 phút / lệnh khớp cho phần gần đây). recent=1: chỉ phần mới để cập nhật liên tục

@@ -165,10 +165,10 @@ export function drawOverlay(canvas: HTMLCanvasElement, chart: IChartApi, series:
 
 export interface FpSettings {
   enabled: boolean; mode: 'bidask' | 'delta' | 'volume'; rowTicks: number; // 0 = tự động
-  ratio: number; stack: number; minVol: number; markers: boolean; poc: boolean; stacks: boolean; summary: boolean; dim: boolean;
+  ratio: number; stack: number; minVol: number; days: number; markers: boolean; poc: boolean; stacks: boolean; summary: boolean; dim: boolean;
 }
 export const FP_UI_DEFAULTS: FpSettings = {
-  enabled: false, mode: 'bidask', rowTicks: 0, ratio: 3, stack: 3, minVol: 0, markers: true, poc: true, stacks: true, summary: true, dim: true,
+  enabled: false, mode: 'bidask', rowTicks: 0, ratio: 3, stack: 3, minVol: 0, days: 5, markers: true, poc: true, stacks: true, summary: true, dim: true,
 };
 export interface FpDraw { bars: FpBar[]; row: number; tick: number; label: string; estimatedPct: number; s: FpSettings }
 

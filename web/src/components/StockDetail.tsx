@@ -739,17 +739,31 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     if (!fpS.enabled || !fpAllowed) { fpRaw.current = null; setFpInfo(null); render(); return; }
     let dead = false;
     const tf = FP_TF[res];
+    // Khung phút: các phiên trước (database) tải 1 lần + làm mới 10 phút/lần; phiên hôm nay cập nhật 3 giây/lần
+    let hist: { bars: any[]; days: string[] } = { bars: [], days: [] };
+    const nDays = Math.max(1, fpS.days || 1);
+    const apply = (j: any) => {
+      const first = j.bars[0]?.t ?? Infinity;
+      fpRaw.current = { ...j, bars: [...hist.bars.filter((b) => b.t < first), ...j.bars] };
+      setFpInfo({ n: fpRaw.current.bars.length, est: j.estimatedPct, days: tf === 86400 ? j.days : hist.days.length + (j.bars.length ? 1 : 0) });
+      render();
+    };
+    let lastToday: any = null;
+    const loadHist = () => (tf === 86400 || nDays <= 1 ? Promise.resolve() : fetch(`/api/footprint?symbol=${sym}&tf=${tf}&scope=hist&days=${nDays - 1}`).then((r) => r.json()).then((j) => {
+      if (dead || j.error) return;
+      hist = { bars: j.bars || [], days: j.days || [] };
+      if (lastToday) apply(lastToday);
+    }).catch(() => {}));
     const load = () => fetch(`/api/footprint?symbol=${sym}&tf=${tf}`).then((r) => r.json()).then((j) => {
       if (dead) return;
       if (j.error) { setFpInfo({ n: 0, est: 0, err: j.error }); return; }
-      fpRaw.current = j;
-      setFpInfo({ n: j.bars.length, est: j.estimatedPct, days: j.days });
-      render();
+      lastToday = j; apply(j);
     }).catch((e) => !dead && setFpInfo({ n: 0, est: 0, err: String(e) }));
-    load();
+    loadHist(); load();
     const t = setInterval(load, tf === 86400 ? 5000 : 3000);
-    return () => { dead = true; clearInterval(t); };
-  }, [sym, res, fpS.enabled, fpAllowed, render]);
+    const th = setInterval(loadHist, 10 * 60_000);
+    return () => { dead = true; clearInterval(t); clearInterval(th); };
+  }, [sym, res, fpS.enabled, fpS.days, fpAllowed, render]);
 
   useEffect(() => {
     let dead = false;
@@ -892,6 +906,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
             <label>Tỷ lệ imbalance <select value={fpS.ratio} onChange={(e) => setFpS({ ...fpS, ratio: +e.target.value })}>
               {[1.5, 2, 2.5, 3, 4, 5].map((n) => <option key={n} value={n}>{n * 100}%</option>)}</select></label>
             <label>Stacked ≥ <input type="number" min={2} max={6} value={fpS.stack} onChange={(e) => setFpS({ ...fpS, stack: Math.max(2, +e.target.value) })} /> dòng</label>
+            <label title="Khung phút: số phiên hiển thị footprint (phiên trước lấy từ database — chỉ VN30F được thu thập liên tục)">Số phiên (khung phút) <select value={fpS.days || 1} onChange={(e) => setFpS({ ...fpS, days: +e.target.value })}>
+              {[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{n === 1 ? 'Hôm nay' : n === 5 ? '5 phiên (1 tuần)' : `${n} phiên`}</option>)}</select></label>
             <label>KL tối thiểu <input type="number" min={0} step={100} value={fpS.minVol} onChange={(e) => setFpS({ ...fpS, minVol: Math.max(0, +e.target.value) })} /></label>
             {([['poc', 'POC (giá KL lớn nhất)'], ['stacks', 'Vùng stacked imbalance'], ['markers', 'Nhãn UA / EX / AB / Δ phân kỳ'], ['summary', 'Delta & KL dưới mỗi nến'], ['dim', 'Làm mờ nến']] as [keyof FpSettings, string][]).map(([k, l]) => (
               <label key={k}><input type="checkbox" checked={!!fpS[k]} onChange={(e) => setFpS({ ...fpS, [k]: e.target.checked })} /> {l}</label>
@@ -899,7 +915,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           </div>
           <div className="muted note">
             {fpInfo?.err ? <span className="c-down">Lỗi: {fpInfo.err}</span> : fpInfo ? <>
-              {fpInfo.n} nến có dữ liệu{res === '1D' ? ' (lịch sử khung ngày được lưu dần mỗi phiên từ khi chạy hệ thống)' : ''}.
+              {fpInfo.n} nến có dữ liệu{fpInfo.days ? ` trong ${fpInfo.days} phiên` : ''}{res === '1D' ? ' (lịch sử khung ngày được lưu dần mỗi phiên từ khi chạy hệ thống)' : st?.ex === 'PS' ? ' (phiên trước lấy từ database, lưu dần từ khi kết nối)' : ' (cổ phiếu: khung phút chỉ có phiên hôm nay)'}.
               {fpInfo.est ? ` Dữ liệu ƯỚC LƯỢNG ${fpInfo.est}% (VN30F: suy chiều mua/bán từ giá chào).` : ' Dữ liệu từng lệnh khớp thật từ sàn (VPS).'}
             </> : 'Bật 👣 Footprint để tải dữ liệu.'}
             {' '}Bid = bán chủ động, Ask = mua chủ động. UA = phiên đấu giá chưa hoàn tất, EX = cạn kiệt, AB = hấp thụ, ▲Δ/▼Δ = phân kỳ delta. Phóng to biểu đồ để xem số.

@@ -278,7 +278,22 @@ export class TickCollector {
    * Dữ liệu footprint: tf = 60/300/900/1800/3600 (giây) hoặc 86400 (ngày).
    * Trả về nến với rows = [[giá, KL bán chủ động (bid), KL mua chủ động (ask)]] theo từng bước giá.
    */
-  async footprint(sym, tf) {
+  /** Nến phút footprint các phiên trước đã lưu trong database (phiên đã đóng không đổi => giữ trong bộ nhớ) */
+  async histMinutes(sym, days) {
+    const from = new Date(Date.now() + 7 * 3600_000 - (days * 2 + 7) * 86400_000).toISOString().slice(0, 10);
+    const key = `${sym}|${from}|${this.session}`;
+    this.histCache ||= new Map();
+    let hit = this.histCache.get(key);
+    if (!hit || Date.now() - hit.at > 10 * 60_000) {
+      const rows = (await this.storage.fpGet(sym, 'M', from)).filter((r) => r.day < this.session && r.data?.bars?.length);
+      hit = { at: Date.now(), rows: rows.map((r) => ({ day: r.day, est: (r.data.estVol || 0) > (r.data.exactVol || 0), bars: r.data.bars.map(deserialize) })) };
+      this.histCache.set(key, hit);
+      if (this.histCache.size > 50) this.histCache.delete(this.histCache.keys().next().value);
+    }
+    return hit.rows.slice(-days);
+  }
+
+  async footprint(sym, tf, { scope = 'today', days = 5 } = {}) {
     const st = this.store.stocks.get(sym);
     if (!st) throw Object.assign(new Error('Mã không tồn tại'), { status: 404 });
     const e = this.entry(sym);
@@ -295,6 +310,20 @@ export class TickCollector {
       const today = this.dayProfile(e);
       const bars = [...hist, ...(today ? [{ ...serialize(today), est: meta.estimatedPct > 50 }] : [])];
       return { ...meta, days: bars.length, bars };
+    }
+    const group = (mins) => {
+      const groups = new Map();
+      for (const b of mins) {
+        const bt = Math.floor(b.t / tf) * tf;
+        if (!groups.has(bt)) groups.set(bt, []);
+        groups.get(bt).push(b);
+      }
+      return [...groups].map(([t, list]) => serialize(merge(list, t)));
+    };
+    if (scope === 'hist') {
+      // Lịch sử khung phút: chỉ có cho mã được thu thập liên tục (VN30F) — các phiên trước đọc từ database
+      const hist = await this.histMinutes(sym, days);
+      return { ...meta, scope, days: hist.map((h) => h.day), estimatedPct: hist.some((h) => h.est) ? 100 : 0, bars: hist.flatMap((h) => group(h.bars)) };
     }
     const groups = new Map();
     for (const b of [...e.min.values()].sort((a, c) => a.t - c.t)) {

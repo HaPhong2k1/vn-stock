@@ -12,13 +12,19 @@ export function setClientId(id: string) {
   location.reload();
 }
 
+/** Phiên đăng nhập hết hạn / bị khoá => màn đăng nhập (xem components/Login.tsx) */
+export const authRequired = () => window.dispatchEvent(new Event('auth-required'));
+
+export interface User { username: string; name: string; role: 'admin' | 'user'; active: boolean; createdAt: number; lastLogin: number; lastSeen: number; note: string }
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method: opts.method || 'GET',
-    headers: { 'x-client-id': clientId, ...(opts.body ? { 'content-type': 'application/json' } : {}) },
+    headers: opts.body ? { 'content-type': 'application/json' } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  const j = await r.json();
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && j.auth) authRequired();
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }

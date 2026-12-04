@@ -102,6 +102,15 @@ class FileStorage {
     return out.sort((a, b) => a.day.localeCompare(b.day));
   }
   async fpHas(sym, kind, day) { return `${sym}|${kind}|${day}` in this.fpLoad(); }
+
+  // ---- Tài khoản & phiên đăng nhập
+  async usersLoad() { return this.data.users || []; }
+  async userSave(u) { const l = (this.data.users ||= []); const i = l.findIndex((x) => x.username === u.username); if (i >= 0) l[i] = u; else l.push(u); this.flush(); }
+  async userDelete(username) { this.data.users = (this.data.users || []).filter((x) => x.username !== username); this.flush(); }
+  async sessionsLoad() { return (this.data.sessions || []).filter((x) => x.expires > Date.now()); }
+  async sessionSave(sess) { const l = (this.data.sessions ||= []); const i = l.findIndex((x) => x.id === sess.id); if (i >= 0) l[i] = sess; else l.push(sess); this.flush(); }
+  async sessionDelete(id) { this.data.sessions = (this.data.sessions || []).filter((x) => x.id !== id); this.flush(); }
+  async sessionsDeleteUser(username) { this.data.sessions = (this.data.sessions || []).filter((x) => x.username !== username); this.flush(); }
 }
 
 class PgStorage {
@@ -123,7 +132,9 @@ class PgStorage {
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, at BIGINT NOT NULL, data JSONB NOT NULL);
       CREATE INDEX IF NOT EXISTS alert_events_owner_at ON alert_events(owner, at DESC);
       CREATE TABLE IF NOT EXISTS footprint (
-        sym TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, data JSONB NOT NULL, PRIMARY KEY (sym, kind, day));`);
+        sym TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, data JSONB NOT NULL, PRIMARY KEY (sym, kind, day));
+      CREATE TABLE IF NOT EXISTS app_users (username TEXT PRIMARY KEY, data JSONB NOT NULL);
+      CREATE TABLE IF NOT EXISTS app_sessions (id TEXT PRIMARY KEY, username TEXT NOT NULL, expires BIGINT NOT NULL, data JSONB NOT NULL);`);
   }
   async loadAlerts() { return (await this.pool.query('SELECT data FROM alerts')).rows.map((r) => r.data); }
   async loadHistory() {
@@ -152,4 +163,16 @@ class PgStorage {
   async fpHas(sym, kind, day) {
     return (await this.pool.query('SELECT 1 FROM footprint WHERE sym = $1 AND kind = $2 AND day = $3', [sym, kind, day])).rowCount > 0;
   }
+
+  // ---- Tài khoản & phiên đăng nhập
+  async usersLoad() { return (await this.pool.query('SELECT data FROM app_users')).rows.map((r) => r.data); }
+  async userSave(u) { await this.pool.query('INSERT INTO app_users(username, data) VALUES ($1,$2) ON CONFLICT (username) DO UPDATE SET data = EXCLUDED.data', [u.username, u]); }
+  async userDelete(username) { await this.pool.query('DELETE FROM app_users WHERE username = $1', [username]); }
+  async sessionsLoad() {
+    await this.pool.query('DELETE FROM app_sessions WHERE expires < $1', [Date.now()]);
+    return (await this.pool.query('SELECT data FROM app_sessions')).rows.map((r) => r.data);
+  }
+  async sessionSave(sess) { await this.pool.query('INSERT INTO app_sessions(id, username, expires, data) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET expires = EXCLUDED.expires, data = EXCLUDED.data', [sess.id, sess.username, sess.expires, sess]); }
+  async sessionDelete(id) { await this.pool.query('DELETE FROM app_sessions WHERE id = $1', [id]); }
+  async sessionsDeleteUser(username) { await this.pool.query('DELETE FROM app_sessions WHERE username = $1', [username]); }
 }

@@ -14,12 +14,19 @@ const r2 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? null :
  * Ví dụ MA20 hôm nay = (19 giá đóng cửa trước + giá khớp hiện tại) / 20.
  * Phát sự kiện 'signal' khi trạng thái chuyển (VD: giá từ dưới MA20 vượt lên trên MA20).
  */
+const MIN_MS = 3000, HEAVY_MS = 15_000, BUDGET_MS = 40;
+
 export class Analytics extends EventEmitter {
   constructor(store, daily, log = console) {
     super();
     this.store = store; this.daily = daily; this.log = log;
     this.metrics = new Map();
-    this.ewCache = new Map(); // Ahmad PRO: kết quả gần nhất mỗi mã (tính lại ≤ 5 giây/lần)
+    this.ewCache = new Map(); // Ahmad PRO: kết quả gần nhất mỗi mã (tính lại ≤ 15 giây/lần)
+    this.smcCache = new Map(); // SMC: như trên
+    this.lastAt = new Map();  // lần tính gần nhất mỗi mã
+    this.stats = { perMin: 0, msPerMin: 0, backlog: 0 }; // hiển thị ở trang Quản trị
+    this._n = 0; this._ms = 0;
+    setInterval(() => { this.stats = { perMin: this._n, msPerMin: Math.round(this._ms), backlog: this.dirty.size }; this._n = 0; this._ms = 0; }, 60_000).unref();
     this.dirty = new Set();
     this.signals = []; // nhật ký tín hiệu trong ngày
     this.signalDay = vnDate();
@@ -31,9 +38,17 @@ export class Analytics extends EventEmitter {
   flush() {
     if (vnDate() !== this.signalDay) { this.signals = []; this.signalDay = vnDate(); }
     if (!this.dirty.size) return;
-    const list = [...this.dirty]; this.dirty.clear();
-    for (const s of list) this.compute(s);
-    this.emit('batch', list);
+    // Mỗi mã tính lại tối đa MIN_MS/lần (giá khớp liên tục không cần tính lại từng lệnh);
+    // mỗi lượt tối đa BUDGET_MS để không chặn server (VD lúc nạp lại dữ liệu ngày cho cả 1.500 mã)
+    const now = Date.now(), t0 = performance.now(), list = [];
+    for (const s of this.dirty) {
+      if (now - (this.lastAt.get(s) || 0) < MIN_MS) continue;
+      this.dirty.delete(s); this.lastAt.set(s, now);
+      this.compute(s); list.push(s);
+      if (performance.now() - t0 > BUDGET_MS) break;
+    }
+    this._n += list.length; this._ms += performance.now() - t0;
+    if (list.length) this.emit('batch', list);
   }
 
   compute(sym) {
@@ -46,8 +61,14 @@ export class Analytics extends EventEmitter {
     // nến ngày đầy đủ cho SMC (nến hôm nay từ realtime)
     const bars = h.c.map((c, i) => ({ time: h.t[i], open: h.o ? h.o[i] : h.c[i - 1] ?? c, high: h.h[i], low: h.l[i], close: c, volume: h.v[i] }));
     if (live) bars.push({ time: Math.floor(Date.now() / 1000), open: st.open || st.last, high: Math.max(st.high || st.last, st.last), low: Math.min(st.low || st.last, st.last), close: st.last, volume: st.totVol });
-    const smcR = computeSMC(bars);
-    const smc = { ...smcLastBarSignals(smcR), ...smcSupport(smcR, closes[closes.length - 1]) };
+    // SMC tính trên 730 nến: tốn nhất => tối đa 15 giây/lần mỗi mã (hoặc khi có nến ngày mới)
+    let smcc = this.smcCache.get(sym);
+    if (!smcc || Date.now() - smcc.at > HEAVY_MS || smcc.n !== bars.length) {
+      const smcR = computeSMC(bars);
+      smcc = { at: Date.now(), n: bars.length, v: { ...smcLastBarSignals(smcR), ...smcSupport(smcR, closes[closes.length - 1]) } };
+      this.smcCache.set(sym, smcc);
+    }
+    const smc = smcc.v;
     const ef = emaTV(closes, 10), es = emaTV(closes, 20);
     // --- Khung TUẦN: MA200 tuần = 199 tuần đã đóng + giá hiện tại (tuần đang chạy)
     const wc = h.w?.c || [];
@@ -59,7 +80,7 @@ export class Analytics extends EventEmitter {
     const wMa = wn >= 0 ? wma200[wn] : null, wMaPrev = wn > 0 ? wma200[wn - 1] : null;
     // --- Ahmad PRO (Elliott Wave Analyzer Pro) khung Ngày, cài đặt mặc định như biểu đồ; tính lại tối đa 5 giây/lần mỗi mã
     let ewc = this.ewCache.get(sym);
-    if (!ewc || Date.now() - ewc.at > 5000 || ewc.n !== bars.length) {
+    if (!ewc || Date.now() - ewc.at > HEAVY_MS || ewc.n !== bars.length) {
       const r = computeEW(bars, {}, { d: bars, w: wCloses.map((c) => ({ close: c })) });
       const lo = r.buyBot !== null && r.buyTop !== null ? Math.min(r.buyBot, r.buyTop) : null, hi = lo !== null ? Math.max(r.buyBot, r.buyTop) : null;
       ewc = { at: Date.now(), n: bars.length, v: { ewSig: r.sig, ewRec: r.rec, ewPat: r.pat, ewDir: r.dir, ewConf: r.conf, ewScore: r2(r.score),

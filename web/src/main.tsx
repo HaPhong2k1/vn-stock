@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import App from './App';
+import { Root } from './components/Login';
 import { feed } from './lib/feed';
 import './styles.css';
 
-feed.connect();
+// Kết nối realtime chỉ sau khi đăng nhập (xem Root)
 feed.startPing();
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<Root />);

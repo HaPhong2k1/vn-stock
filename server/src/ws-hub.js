@@ -8,7 +8,7 @@ import { sessionOf } from './market-hours.js';
  * - Thay đổi được gom theo chu kỳ flushMs (chỉ giữ trạng thái mới nhất => không sai lệch, giảm băng thông).
  * - Mỗi bản ghi có seq tăng dần để client loại bản cũ.
  */
-export function createHub(server, store, provider, log = console) {
+export function createHub(server, store, provider, log = console, { authenticate } = {}) {
   const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 1024 } });
   const dirty = new Set();
   const dirtyIx = new Set();
@@ -22,7 +22,13 @@ export function createHub(server, store, provider, log = console) {
     clients: wss.clients.size, now: Date.now(),
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    // Bắt buộc đăng nhập: cookie phiên hợp lệ, nếu không đóng với mã 4401 (trình duyệt sẽ hiện màn đăng nhập)
+    const who = authenticate ? authenticate(req) : null;
+    if (authenticate && !who) { ws.close(4401, 'auth'); return; }
+    if (who) { ws.user = who.user.username; ws.owner = 'u:' + who.user.username; ws.sid = who.session.id; }
+    ws.since = Date.now(); ws.ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    ws.ua = String(req.headers['user-agent'] || '').slice(0, 160);
     ws.subs = new Set();
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
@@ -33,8 +39,6 @@ export function createHub(server, store, provider, log = console) {
         const syms = m.syms.slice(0, 2000).map((s) => String(s).toUpperCase());
         ws.subs = new Set(syms);
         send(ws, { type: 'snap', d: syms.map((s) => store.stocks.get(s)).filter(Boolean), ts: Date.now() });
-      } else if (m.op === 'auth' && typeof m.owner === 'string' && /^[\w-]{8,64}$/.test(m.owner)) {
-        ws.owner = m.owner;
       } else if (m.op === 'ping') {
         send(ws, { type: 'pong', t: m.t, now: Date.now() });
       }
@@ -64,5 +68,9 @@ export function createHub(server, store, provider, log = console) {
     wss,
     broadcast: (msg) => { for (const ws of wss.clients) send(ws, msg); },
     sendTo: (owner, msg) => { for (const ws of wss.clients) if (ws.owner === owner) send(ws, msg); },
+    /** Danh sách kết nối đang mở (mỗi tab trình duyệt = 1 kết nối) */
+    online: () => [...wss.clients].filter((ws) => ws.readyState === 1).map((ws) => ({ user: ws.user || '', since: ws.since, ip: ws.ip, ua: ws.ua, subs: ws.subs.size })),
+    /** Ngắt kết nối của 1 người (bị khoá / đăng xuất từ xa) hoặc 1 phiên */
+    kick: (pred) => { for (const ws of wss.clients) if (pred(ws)) ws.close(4401, 'auth'); },
   };
 }

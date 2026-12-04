@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node --max-old-space-size=256 src/index.js",
     "dev": "node --watch src/index.js",
     "test": "node --test test/*.test.js ../shared/test.js ../shared/test-smc.js ../shared/test-footprint.js ../shared/test-indicators2.js ../shared/test-ewave.js"
   },

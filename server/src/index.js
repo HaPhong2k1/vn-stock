@@ -18,6 +18,9 @@ import { createStorage } from './storage.js';
 import { startKeepAlive } from './keepalive.js';
 import { TickCollector } from './ticks.js';
 import { Candles } from './candles.js';
+import { Auth, COOKIE, readCookie } from './auth.js';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import zlib from 'node:zlib';
 
 const store = new MarketStore();
 const provider = config.provider === 'sim' ? new SimProvider(store) : new VpsProvider(store);
@@ -30,19 +33,143 @@ const ticks = new TickCollector(store, storage);
 provider.ticks = ticks;
 const candles = new Candles(store, ticks, daily);
 await alerts.init();
+const auth = new Auth(storage);
+await auth.init();
 const app = express();
+app.set('trust proxy', 1); // Render đứng sau proxy HTTPS
 app.use(compression());
 app.use(express.json({ limit: '20kb' }));
 
-// Danh tính đơn giản theo trình duyệt (UUID lưu localStorage). Khi lên production nên thay bằng đăng nhập thật.
-const owner = (req) => {
-  const id = String(req.get('x-client-id') || '');
-  if (!/^[\w-]{8,64}$/.test(id)) throw Object.assign(new Error('thiếu x-client-id'), { status: 401 });
-  return id;
-};
+// ---- Theo dõi tải server (hiển thị ở trang Quản trị)
+const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
+const perf = { cpu: 0, loopP99: 0, loopMax: 0, reqs: 0, reqPerMin: 0 };
+{ let c0 = process.cpuUsage(), t0 = Date.now();
+  setInterval(() => {
+    const c = process.cpuUsage(c0), dt = Date.now() - t0;
+    perf.cpu = Math.round(((c.user + c.system) / 1000 / dt) * 100); perf.loopP99 = Math.round(loop.percentile(99) / 1e6); perf.loopMax = Math.round(loop.max / 1e6);
+    perf.reqPerMin = Math.round((perf.reqs * 60_000) / dt); perf.reqs = 0;
+    loop.reset(); c0 = process.cpuUsage(); t0 = Date.now();
+  }, 15_000).unref(); }
+
+// ---- Đăng nhập
+const ipOf = (req) => req.ip || '';
+const setCookie = (req, res, token, maxAgeSec) => res.setHeader('Set-Cookie',
+  `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${req.secure ? '; Secure' : ''}`);
+const who = (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE));
+const asyncH = (fn) => async (req, res) => { try { res.json(await fn(req, res)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
+
+app.get('/api/auth/me', (req, res) => {
+  const w = who(req);
+  if (!w) return res.status(401).json({ error: 'Chưa đăng nhập', auth: true, setup: auth.needsSetup });
+  res.json({ user: auth.publicUser(w.user) });
+});
+app.post('/api/auth/login', asyncH(async (req, res) => {
+  const { token, user } = await auth.login(req.body?.username, req.body?.password, { ip: ipOf(req), ua: req.get('user-agent') });
+  setCookie(req, res, token, 30 * 86400);
+  return { user: auth.publicUser(user) };
+}));
+app.post('/api/auth/logout', asyncH(async (req, res) => {
+  await auth.logout(readCookie(req.headers.cookie, COOKIE)); setCookie(req, res, '', 0); return { ok: true };
+}));
+// Lần đầu (chưa có tài khoản nào): người tạo đầu tiên là quản trị viên
+app.post('/api/auth/setup', asyncH(async (req, res) => {
+  if (!auth.needsSetup) throw Object.assign(new Error('Đã có tài khoản quản trị'), { status: 403 });
+  auth.checkRate(ipOf(req));
+  await auth.createUser({ ...req.body, role: 'admin', active: true });
+  const { token, user } = await auth.login(req.body?.username, req.body?.password, { ip: ipOf(req), ua: req.get('user-agent') });
+  setCookie(req, res, token, 30 * 86400);
+  return { user: auth.publicUser(user) };
+}));
+// Tự đăng ký: tài khoản chờ quản trị viên duyệt
+app.post('/api/auth/register', asyncH(async (req) => {
+  if (auth.needsSetup) throw Object.assign(new Error('Hệ thống chưa có quản trị viên'), { status: 400 });
+  auth.checkRate(ipOf(req)); auth.fail(ipOf(req)); // tính vào giới hạn để chống tạo hàng loạt
+  const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name: req.body?.name, note: req.body?.note, active: auth.autoApprove });
+  return { ok: true, pending: !u.active };
+}));
+
+app.get('/api/health', (req, res) => {
+  const w = who(req);
+  if (!w) return res.json({ ok: true }); // công khai (keepalive), không lộ chi tiết
+  res.json({
+    ok: true, provider: config.provider, session: sessionOf(), symbols: store.stocks.size,
+    feed: provider.status, lastFeedAt: store.lastFeedAt,
+    storage: storage.kind, storageError: storage.error || undefined, alerts: alerts.alerts.length,
+    history: { asOf: daily.asOf, loading: daily.loading, progress: daily.progress, symbols: daily.bars.size },
+  });
+});
+
+// Mọi API còn lại: bắt buộc đăng nhập
+app.use('/api', (req, res, next) => {
+  const w = who(req);
+  if (!w) return res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại', auth: true });
+  req.user = w.user; req.sess = w.session; perf.reqs++;
+  next();
+});
+app.post('/api/auth/password', asyncH(async (req) => {
+  const ok = await auth.login(req.user.username, req.body?.old, { ip: ipOf(req) }).catch(() => null);
+  if (!ok) throw Object.assign(new Error('Mật khẩu hiện tại không đúng'), { status: 400 });
+  await auth.logout(ok.token);
+  await auth.setPassword(req.user.username, req.body?.password);
+  return { ok: true };
+}));
+
+// ---- Quản trị
+const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('Chỉ dành cho quản trị viên'), { status: 403 }); };
+app.get('/api/admin/users', asyncH(async (req) => {
+  adminOnly(req);
+  const conns = hub.online();
+  const sess = [...auth.sessions.values()];
+  return [...auth.users.values()].map((u) => {
+    const c = conns.filter((x) => x.user === u.username);
+    return { ...auth.publicUser(u), online: c.length > 0, tabs: c.length, onlineSince: c.length ? Math.min(...c.map((x) => x.since)) : 0,
+      ips: [...new Set(c.map((x) => x.ip))], sessions: sess.filter((x) => x.username === u.username).length };
+  }).sort((a, b) => Number(b.online) - Number(a.online) || Number(a.active) - Number(b.active) || b.lastSeen - a.lastSeen);
+}));
+app.post('/api/admin/users', asyncH(async (req) => { adminOnly(req); return auth.publicUser(await auth.createUser({ ...req.body, active: req.body?.active ?? true })); }));
+app.patch('/api/admin/users/:u', asyncH(async (req) => {
+  adminOnly(req);
+  const u = await auth.updateUser(req.params.u, req.body || {});
+  if (!u.active) hub.kick((ws) => ws.user === u.username);
+  return auth.publicUser(u);
+}));
+app.delete('/api/admin/users/:u', asyncH(async (req) => {
+  adminOnly(req);
+  if (req.params.u === req.user.username) throw Object.assign(new Error('Không thể tự xoá tài khoản đang dùng'), { status: 400 });
+  await auth.deleteUser(req.params.u); hub.kick((ws) => ws.user === req.params.u); return { ok: true };
+}));
+app.post('/api/admin/users/:u/logout', asyncH(async (req) => {
+  adminOnly(req); await auth.logoutUser(req.params.u); hub.kick((ws) => ws.user === req.params.u); return { ok: true };
+}));
+app.get('/api/admin/stats', asyncH(async (req) => {
+  adminOnly(req);
+  const conns = hub.online(), m = process.memoryUsage();
+  return {
+    onlineUsers: new Set(conns.map((c) => c.user)).size, connections: conns.length, users: auth.users.size,
+    pending: [...auth.users.values()].filter((u) => !u.active).length,
+    activeToday: [...auth.users.values()].filter((u) => u.lastSeen > Date.now() - 86400_000).length,
+    server: { cpu: perf.cpu, loopP99: perf.loopP99, loopMax: perf.loopMax, rssMB: Math.round(m.rss / 1e6), heapMB: Math.round(m.heapUsed / 1e6),
+      uptimeMin: Math.round(process.uptime() / 60), reqPerMin: perf.reqPerMin, analytics: analytics.stats },
+    storage: storage.kind, feed: provider.status.connected, session: sessionOf(),
+  };
+}));
+
+const owner = (req) => 'u:' + req.user.username; // cảnh báo gắn với tài khoản (dùng được trên mọi thiết bị)
 const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
 
-app.get('/api/screener', wrap(() => ({ asOf: daily.asOf, loading: daily.loading, progress: daily.progress, rows: analytics.rows() })));
+// Bộ lọc: ~1,8 MB JSON — dựng & nén 1 lần mỗi 2 giây rồi dùng chung cho mọi người (trước đây mỗi người, mỗi 3 giây)
+let scrCache = { at: 0, json: '', gz: null };
+app.get('/api/screener', (req, res) => {
+  try {
+    if (Date.now() - scrCache.at > 2000) {
+      const json = JSON.stringify({ asOf: daily.asOf, loading: daily.loading, progress: daily.progress, rows: analytics.rows() });
+      scrCache = { at: Date.now(), json, gz: zlib.gzipSync(json, { level: 6 }) };
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store');
+    if (/\bgzip\b/.test(req.get('accept-encoding') || '')) { res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); return res.end(scrCache.gz); }
+    res.end(scrCache.json);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get('/api/signals', wrap(() => analytics.signals));
 app.get('/api/alerts/types', wrap(() => Object.fromEntries(Object.entries(ALERT_TYPES).map(([k, v]) => [k, { label: v.label, kind: v.kind }]))));
 app.get('/api/alerts', wrap((req) => alerts.list(owner(req))));
@@ -51,12 +178,6 @@ app.post('/api/alerts', wrap((req) => alerts.create(owner(req), req.body || {}))
 app.patch('/api/alerts/:id', wrap((req) => alerts.update(owner(req), req.params.id, req.body || {})));
 app.delete('/api/alerts/:id', wrap((req) => { alerts.remove(owner(req), req.params.id); return { ok: true }; }));
 
-app.get('/api/health', (_req, res) => res.json({
-  ok: true, provider: config.provider, session: sessionOf(), symbols: store.stocks.size,
-  feed: provider.status, lastFeedAt: store.lastFeedAt,
-  storage: storage.kind, storageError: storage.error || undefined, alerts: alerts.alerts.length,
-  history: { asOf: daily.asOf, loading: daily.loading, progress: daily.progress, symbols: daily.bars.size },
-}));
 app.get('/api/groups', (_req, res) => res.json(store.groups));
 app.get('/api/stock/:sym', (req, res) => {
   const st = store.stocks.get(req.params.sym.toUpperCase());
@@ -110,7 +231,7 @@ if (fs.existsSync(dist)) {
 }
 
 const server = http.createServer(app);
-const hub = createHub(server, store, provider);
+const hub = createHub(server, store, provider, console, { authenticate: (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE)) });
 analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
 alerts.onFire((ev, a) => hub.sendTo(ev.owner, { type: 'alert', d: ev, alert: a }));
 server.listen(config.port, () => console.log(`[server] http://localhost:${config.port} (provider=${config.provider})`));

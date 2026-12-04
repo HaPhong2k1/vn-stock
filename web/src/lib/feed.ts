@@ -1,5 +1,5 @@
 import type { FeedStatus, Index, Stock } from './types';
-import { clientId, type AlertEvent, type Signal } from './api';
+import { authRequired, type AlertEvent, type Signal } from './api';
 
 type Listener = () => void;
 
@@ -24,6 +24,7 @@ class Feed {
   private symListeners = new Map<string, Set<Listener>>();
   private globalListeners = new Set<Listener>();
   private retry = 0;
+  private stopped = true;
   private sigListeners = new Set<(s: Signal) => void>();
   private alertListeners = new Set<(e: AlertEvent) => void>();
 
@@ -31,24 +32,30 @@ class Feed {
   onAlert(l: (e: AlertEvent) => void) { this.alertListeners.add(l); return () => { this.alertListeners.delete(l); }; }
 
   connect() {
+    if (this.ws && this.ws.readyState <= 1) return;
+    this.stopped = false;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws = ws;
     this.conn = 'connecting'; this.emitGlobal();
     ws.onopen = () => {
       this.retry = 0; this.conn = 'open';
-      ws.send(JSON.stringify({ op: 'auth', owner: clientId }));
       if (this.subs.length) ws.send(JSON.stringify({ op: 'sub', syms: this.subs }));
       this.emitGlobal();
     };
     ws.onmessage = (ev) => this.onMessage(JSON.parse(ev.data));
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       this.conn = 'closed'; this.emitGlobal();
+      if (ev.code === 4401) { this.stopped = true; authRequired(); return; } // chưa đăng nhập / bị đăng xuất
+      if (this.stopped) return;
       const delay = Math.min(10_000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);
     };
     ws.onerror = () => ws.close();
   }
+
+  /** Đăng xuất: ngắt kết nối, không tự kết nối lại */
+  disconnect() { this.stopped = true; this.ws?.close(); this.ws = null; }
 
   startPing() {
     setInterval(() => {

@@ -394,3 +394,41 @@ table.mom th { color: var(--muted); font-weight: 600; }
   border-radius: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12px; pointer-events: none; }
 .chart-loading i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--floor); animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- Đăng nhập ---- */
+.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); }
+.login-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+.login-brand { font-size: 20px; font-weight: 800; text-align: center; margin-bottom: 4px; }
+.login-brand small { font-size: 11px; color: var(--up); font-weight: 700; letter-spacing: .5px; }
+.login-card h2 { margin: 0; font-size: 16px; }
+.login-card label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.login-card input { padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+.login-card input:focus { outline: 2px solid var(--floor); outline-offset: -1px; }
+.login-card button.primary { padding: 10px; font-size: 14px; font-weight: 700; border: 0; border-radius: 6px; background: var(--floor); color: #fff; cursor: pointer; }
+.login-card button.primary:disabled { opacity: .6; }
+.login-tabs { display: flex; border-bottom: 1px solid var(--line); }
+.login-tabs button { flex: 1; padding: 8px; border: 0; background: none; color: var(--muted); font-weight: 700; border-bottom: 2px solid transparent; cursor: pointer; }
+.login-tabs button.on { color: var(--text); border-bottom-color: var(--floor); }
+.login-msg { padding: 8px 10px; border-radius: 6px; font-size: 13px; }
+.login-msg.bad { background: color-mix(in srgb, var(--down) 15%, transparent); color: var(--down); }
+.login-msg.good { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+/* menu tài khoản */
+.user-menu { position: relative; margin-left: 8px; flex-shrink: 0; }
+.user-menu > button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 4px 10px; font-weight: 600; white-space: nowrap; }
+.user-pop { position: fixed; z-index: 200; min-width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+.user-pop > div { padding: 4px 6px 8px; font-size: 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.user-pop button { text-align: left; border: 0; background: none; color: var(--text); padding: 6px; border-radius: 4px; }
+.user-pop button:hover { background: var(--head); }
+/* ---- Quản trị ---- */
+.admin { padding: 12px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.admin-stats .stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.admin-stats .stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.admin-stats .stat.big b { font-size: 30px; }
+.admin-stats .stat span { font-size: 12px; color: var(--muted); }
+.admin-stats .stat small { font-size: 11px; color: var(--muted); }
+.admin-users td { vertical-align: middle; }
+.row-act { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.row-act button, .admin select { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 4px; padding: 3px 8px; font: inherit; font-size: 12px; }
+.row-act button.primary { background: var(--floor); border-color: var(--floor); color: #fff; }
+.admin tr.off td { opacity: .75; }

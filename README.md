@@ -168,3 +168,12 @@ Các endpoint VPS/DNSE dùng ở đây là API công khai **không chính thức
 định dạng hoặc chặn bất cứ lúc nào. Muốn chạy thương mại phải dùng nguồn có giấy phép:
 SSI FastConnect Data, DNSE Market Data (MQTT), hoặc mua dữ liệu trực tiếp từ HOSE/HNX (qua đơn vị phân phối).
 Kiến trúc provider tách riêng (`server/src/providers/`) để thay nguồn mà không sửa phần còn lại.
+
+## Đăng nhập & quản trị người dùng
+- Mọi dữ liệu (API, giá realtime) yêu cầu đăng nhập. Tài khoản & phiên lưu trong database (Neon) => không mất khi deploy.
+- **Tài khoản quản trị đầu tiên**: đặt biến môi trường `ADMIN_PASSWORD` (và tuỳ chọn `ADMIN_USER`, mặc định `admin`) trên Render,
+  hoặc để trống — người đầu tiên mở web sẽ thấy màn "Tạo tài khoản quản trị".
+- Người dùng tự **Đăng ký** ở màn đăng nhập → chờ quản trị viên **Duyệt** (đặt `AUTH_AUTO_APPROVE=1` để tự duyệt).
+- Trang **👥 Quản trị**: số người đang online / số tab, ai dùng trong 24h, duyệt / khoá / mở / xoá, đổi vai trò, đặt lại mật khẩu,
+  đăng xuất từ xa, và tình trạng server (CPU, độ trễ xử lý, RAM, số yêu cầu/phút).
+- Cảnh báo giá gắn với tài khoản (đăng nhập ở thiết bị nào cũng thấy).

@@ -9,6 +9,8 @@ import { StockDetail } from './components/StockDetail';
 import { Screener } from './components/Screener';
 import { Alerts } from './components/Alerts';
 import { Toasts } from './components/Toasts';
+import { Admin } from './components/Admin';
+import { api, type User } from './lib/api';
 
 const VIEWS = [['board', '📊 Bảng giá'], ['screener', '🔎 Bộ lọc & Tín hiệu'], ['alerts', '🔔 Cảnh báo']] as const;
 
@@ -19,7 +21,7 @@ function loadWatch(): string[] {
   try { return JSON.parse(localStorage.getItem('watch') || '["FPT","VNM","HPG","SSI","MWG","VCB"]'); } catch { return []; }
 }
 
-export default function App() {
+export default function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const f = useGlobal();
   const [tab, setTab] = useState<string>(() => { try { return localStorage.getItem('tab') || 'VN30'; } catch { return 'VN30'; } });
   const [watch, setWatch] = useState<string[]>(loadWatch);
@@ -66,6 +68,8 @@ export default function App() {
         <div className="brand">📈 VN Stock <small>Realtime</small></div>
         <div className="views">
           {VIEWS.map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}
+          {user.role === 'admin' && <button className={view === 'admin' ? 'on' : ''} onClick={() => setView('admin')}>👥 Quản trị</button>}
+          <UserMenu user={user} onLogout={onLogout} />
         </div>
         <IndexBar onPick={openFull} />
       </header>
@@ -80,11 +84,35 @@ export default function App() {
       <main className={pick ? `with-detail${wide ? ' wide' : ''}` : ''}>
         {view === 'board' && <PriceBoard syms={syms} watch={watchSet} onPick={openFull} onToggleWatch={toggleWatch} />}
         {view === 'screener' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
+        {view === 'admin' && user.role === 'admin' && <Admin me={user} />}
         {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} />}
         {pick && <StockDetail key={pick} sym={pick} wide={wide} onWide={() => setWide((w) => !w)} full={full} onFull={() => setFull((v) => !v)} onClose={() => { setPick(null); setFull(false); }} onPick={setPick} watch={watch} />}
       </main>
       <StatusBar />
       <Toasts />
+    </div>
+  );
+}
+
+/** Menu tài khoản: tên, đổi mật khẩu, đăng xuất */
+function UserMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [open, setOpen] = useState<{ top: number; left: number } | null>(null); // menu nổi (fixed) để không bị header cắt
+  const changePw = async () => {
+    const old = prompt('Mật khẩu hiện tại:'); if (!old) return;
+    const pw = prompt('Mật khẩu mới (tối thiểu 6 ký tự):'); if (!pw) return;
+    if (prompt('Nhập lại mật khẩu mới:') !== pw) { alert('Mật khẩu nhập lại không khớp'); return; }
+    try { await api('/auth/password', { method: 'POST', body: { old, password: pw } }); alert('Đã đổi mật khẩu'); } catch (e: any) { alert(e.message); }
+  };
+  return (
+    <div className="user-menu">
+      <button onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((v) => (v ? null : { top: r.bottom + 4, left: Math.min(r.left, innerWidth - 220) })); }} title={user.username}>👤 {user.name || user.username}{user.role === 'admin' ? ' ★' : ''} ▾</button>
+      {open && (
+        <div className="user-pop" style={{ top: open.top, left: open.left }} onMouseLeave={() => setOpen(null)}>
+          <div className="muted">{user.username} · {user.role === 'admin' ? 'Quản trị viên' : 'Người dùng'}</div>
+          <button onClick={() => { setOpen(null); changePw(); }}>🔑 Đổi mật khẩu</button>
+          <button onClick={() => { setOpen(null); onLogout(); }}>⏏ Đăng xuất</button>
+        </div>
+      )}
     </div>
   );
 }

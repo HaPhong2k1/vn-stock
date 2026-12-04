@@ -17,3 +17,6 @@ services:
       # Chuỗi kết nối Postgres (VD Neon miễn phí) để lưu cảnh báo bền vững. Nhập trong Render > Environment.
       - key: DATABASE_URL
         sync: false
+      # Tài khoản quản trị (tên mặc định "admin"). Để trống thì người đầu tiên mở web sẽ tạo tài khoản quản trị.
+      - key: ADMIN_PASSWORD
+        sync: false

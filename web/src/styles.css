@@ -574,3 +574,22 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .ts-inline b:not([class]) { color: var(--text); }
 .ew-invalid { padding: 5px 8px; font-size: 11px; line-height: 1.35; color: #FFB4A9; background: rgba(255, 23, 68, 0.14); border-top: 1px solid rgba(255, 23, 68, 0.35); }
 .ew-note { padding: 4px 8px; font-size: 10.5px; line-height: 1.35; color: #9fe8de; background: rgba(38, 166, 154, 0.12); }
+
+/* ---- VN30F Combo ---- */
+.combo-panel { position: absolute; left: 8px; bottom: 34px; z-index: 6; width: 360px; max-height: 70%; overflow: auto; font-size: 11px; font-variant-numeric: tabular-nums;
+  background: rgba(19, 23, 34, 0.94); color: #d1d4dc; border: 1px solid #363a45; border-radius: 6px; }
+.cp-head { padding: 4px 8px; font-weight: 800; background: linear-gradient(90deg, #f59e0b, #ef4444); color: #fff; }
+.cp-tab { width: 100%; border-collapse: collapse; }
+.cp-tab th { text-align: left; color: #9598a1; font-weight: 500; padding: 2px 8px; }
+.cp-tab td { padding: 2px 8px; border-top: 1px solid #2a2e39; }
+.cp-tab td:nth-child(3), .cp-tab td:nth-child(4), .cp-tab th:nth-child(3), .cp-tab th:nth-child(4) { text-align: center; width: 22px; }
+.cp-verdict { padding: 5px 8px; font-weight: 800; font-size: 12px; border-top: 1px solid #2a2e39; }
+.cp-last { padding: 3px 8px; color: #b2b5be; border-top: 1px solid #2a2e39; }
+.cp-bt { padding: 5px 8px; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid #2a2e39; background: rgba(41, 98, 255, 0.08); }
+.cp-bt select { background: #131722; color: #d1d4dc; border: 1px solid #363a45; border-radius: 3px; font-size: 11px; }
+.cp-trades { max-height: 200px; overflow: auto; border-top: 1px solid #2a2e39; }
+.cp-trades table { width: 100%; border-collapse: collapse; }
+.cp-trades td, .cp-trades th { padding: 1px 6px; text-align: right; } .cp-trades td:first-child, .cp-trades th:first-child { text-align: left; }
+.cp-trades th { position: sticky; top: 0; background: #131722; color: #9598a1; font-weight: 500; }
+.cp-head { cursor: pointer; user-select: none; }
+.cp-mini { font-weight: 700; color: #fff !important; }

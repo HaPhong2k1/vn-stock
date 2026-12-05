@@ -43,6 +43,7 @@ function merge(bars, t) {
   const out = newBar(t, bars[0].o);
   for (const b of bars) {
     out.h = Math.max(out.h, b.h); out.l = Math.min(out.l, b.l); out.c = b.c; out.auction += b.auction;
+    if (b.tb) { out.tb = b.tb; out.ta = b.ta; }
     for (const [k, [p, bid, ask]] of b.rows) {
       const r = out.rows.get(k) || [p, 0, 0];
       r[1] += bid; r[2] += ask; out.rows.set(k, r);
@@ -50,7 +51,7 @@ function merge(bars, t) {
   }
   return out;
 }
-const serialize = (b) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, auction: b.auction, rows: [...b.rows.values()].sort((x, y) => x[0] - y[0]) });
+const serialize = (b) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, auction: b.auction, tb: b.tb, ta: b.ta, rows: [...b.rows.values()].sort((x, y) => x[0] - y[0]) });
 const deserialize = (d) => ({ ...d, rows: new Map(d.rows.map((r) => [r[0].toFixed(2), [...r]])) });
 
 export class TickCollector {
@@ -137,7 +138,7 @@ export class TickCollector {
     if (e.tape.length > 600) e.tape.splice(0, e.tape.length - 500);
     const mt = Math.floor(t / 60) * 60;
     let b = e.min.get(mt);
-    if (!b) { b = newBar(mt, p); e.min.set(mt, b); }
+    if (!b) { b = newBar(mt, p); e.min.set(mt, b); if (e.depth) { b.tb = e.depth[0]; b.ta = e.depth[1]; } }
     addToBar(b, p, v, side);
     if (est) e.estVol += v; else e.exactVol += v;
     e.lastPrice = p; if (side) e.lastSide = side; e.dirty = true;
@@ -161,6 +162,12 @@ export class TickCollector {
   onStockEvent(st) {
     const e = this.syms.get(st.s);
     if (!e) return;
+    // Dư mua / dư bán (tổng KL đặt mua/bán, phái sinh): ghi giá trị cuối mỗi phút => dùng cho chỉ báo & kiểm định VN30F Combo
+    if (st.totBid > 0 && st.totAsk > 0) {
+      e.depth = [st.totBid, st.totAsk];
+      const b = e.min.get(Math.floor(Date.now() / 60_000) * 60);
+      if (b) { b.tb = st.totBid; b.ta = st.totAsk; e.dirty = true; }
+    }
     // Đang nhận lệnh khớp chính xác từ socket => không ước lượng, không đẩy lastTot (tránh bỏ sót lệnh đến sau snapshot)
     if (Date.now() - (e.lastExactAt || 0) < 15_000) { e.prevBid = st.b?.[0]?.[0]; e.prevAsk = st.a?.[0]?.[0]; return; }
     if (st.totVol > e.lastTot && st.last > 0 && e.lastTot > 0) {

@@ -20,6 +20,7 @@ import { TickCollector } from './ticks.js';
 import { Candles } from './candles.js';
 import { Auth, COOKIE, readCookie } from './auth.js';
 import { PaperTrading } from './paper.js';
+import { Vn30fCombo } from './vn30f.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 
@@ -33,6 +34,7 @@ const alerts = new AlertEngine(store, analytics, storage);
 const ticks = new TickCollector(store, storage);
 provider.ticks = ticks;
 const candles = new Candles(store, ticks, daily);
+const combo = new Vn30fCombo(store, ticks, candles);
 await alerts.init();
 const auth = new Auth(storage);
 await auth.init();
@@ -120,6 +122,14 @@ app.post('/api/auth/password', asyncH(async (req) => {
 
 // Sửa thông tin tài khoản của chính mình
 app.patch('/api/auth/me', asyncH(async (req) => auth.publicUser(await auth.updateUser(req.user.username, { name: req.body?.name }))));
+
+// ---- Chỉ báo VN30F Combo (footprint + dư mua/bán + MA10/MA20 + Sóng thần) & kiểm định
+const COMBO_KEYS = ['maFast', 'maSlow', 'crossWithin', 'useFootprint', 'domPct', 'useDepth', 'depthPct', 'wave', 'slMode', 'swingBars', 'slAtr', 'slAtrOnly', 'tpMode', 'fibLegBars', 'fib', 'exitAt', 'sessionExit', 'feePts'];
+app.get('/api/vn30f/combo', asyncH(async (req) => {
+  let raw = {}; try { raw = JSON.parse(String(req.query.opts || '{}')); } catch { /* bỏ qua */ }
+  const opts = Object.fromEntries(Object.entries(raw).filter(([k]) => COMBO_KEYS.includes(k)));
+  return combo.compute(String(req.query.symbol || 'VN30F1M'), Number(req.query.tf) || 300, { days: Number(req.query.days) || 20, opts });
+}));
 
 // ---- Giao dịch giả lập
 app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username)));

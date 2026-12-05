@@ -84,7 +84,8 @@ const weekStartOf = (t: number) => { const d = new Date((t + 7 * 3600) * 1000); 
 
 const INDEX_CODE: Record<string, string> = { VNINDEX: '10', VN30: '11', HNX: '02', HNX30: '12', UPCOM: '03' };
 
-export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, watch = [] }: { sym: string; onClose: () => void; wide: boolean; onWide: () => void; full: boolean; onFull: () => void; onPick: (s: string) => void; watch?: string[] }) {
+export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, watch = [], embed = false }: { sym: string; onClose: () => void; wide: boolean; onWide: () => void; full: boolean; onFull: () => void; onPick: (s: string) => void; watch?: string[]; embed?: boolean }) {
+  const compact = full || embed; // chỉ biểu đồ (không có sổ lệnh/backtest/nút nhanh bên dưới)
   const stock = useStock(sym);
   const g = useGlobal();
   // Chỉ số (VNINDEX, VN30...): dựng dữ liệu "giả cổ phiếu" từ chỉ số realtime để header & nến cuối vẫn cập nhật
@@ -849,7 +850,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const pc = (p: any) => (st ? priceClass(p, st) : '');
   const f2 = (v?: number | null) => (v === null || v === undefined ? '—' : v.toFixed(2));
   return (
-    <div className={`detail${full ? ' full' : ''}`}>
+    <div className={`detail${full ? ' full' : ''}${embed ? ' embed' : ''}`}>
       <div className="detail-head">
         <div>
           <button className="sym-btn" onClick={() => setSearch('')} title="Tìm mã khác (hoặc gõ chữ bất kỳ)">🔍 <b className="d-sym">{sym}</b></button> <span className="muted">{st?.ex === 'PS' ? `Phái sinh · HĐ ${st.code} · đáo hạn ${st.mat?.split('-').reverse().join('/')}` : isIndex ? 'Chỉ số' : st?.ex}</span>
@@ -865,8 +866,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           {full && <button className={`expand${sideOpen ? ' on' : ''}`} onClick={() => setSideOpen((v) => !v)} title="Bảng phụ: Danh mục · Khớp lệnh · Thông tin">☰ Bảng phụ</button>}
           <button className="expand" onClick={resetView} title="Đặt lại biểu đồ (Alt+R): khung nhìn & thang giá mặc định">⟲ Đặt lại</button>
           <button className="expand" title={full ? 'Thoát toàn màn hình (Esc)' : 'Mở rộng biểu đồ toàn màn hình'} onClick={onFull}>{full ? '🗗 Thu nhỏ' : '⛶ Toàn màn hình'}</button>
-          {!full && <button className="close" title={wide ? 'Thu hẹp khung' : 'Nới rộng khung'} onClick={onWide}>{wide ? '⇥' : '⇤'}</button>}
-          <button className="close" onClick={onClose}>✕</button>
+          {!compact && <button className="close" title={wide ? 'Thu hẹp khung' : 'Nới rộng khung'} onClick={onWide}>{wide ? '⇥' : '⇤'}</button>}
+          {!embed && <button className="close" onClick={onClose}>✕</button>}
         </div>
       </div>
       <div className="res-tabs">
@@ -894,7 +895,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           onClick={() => setFpS({ ...fpS, enabled: !fpS.enabled })}>👣 Footprint</button>
         <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button>
         <button className={ema.enabled ? 'on' : ''} onClick={() => setEma({ ...ema, enabled: !ema.enabled })}><i style={{ background: '#00BCD4' }} />EMA {bt.fast}/{bt.slow} BUY/SELL</button>
-        {ema.enabled && !full && <button className={ema.showBt ? 'on' : ''} onClick={() => setEma({ ...ema, showBt: !ema.showBt })}>📈 Backtest</button>}
+        {ema.enabled && !compact && <button className={ema.showBt ? 'on' : ''} onClick={() => setEma({ ...ema, showBt: !ema.showBt })}>📈 Backtest</button>}
       </div>
       {fpOpen && (
         <div className="smc-panel">
@@ -1023,14 +1024,14 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         title="Kéo để chỉnh bề rộng bảng phụ · nhấp đúp để đặt lại" />}
       {full && sideOpen && <SidePanel sym={sym} watch={watch} onPick={onPick} width={sideW} />}
       </div>
-      {!full && ema.enabled && ema.showBt && <Backtest res={btRes} opts={bt} onChange={setBt} intraday={!isDW(res)} />}
-      {!full && !isIndex && <div className="quick">
+      {!compact && ema.enabled && ema.showBt && <Backtest res={btRes} opts={bt} onChange={setBt} intraday={!isDW(res)} />}
+      {!compact && !isIndex && <div className="quick">
         <button onClick={() => quickAlert('MA20_CROSS_UP')}>🔔 Báo khi cắt lên MA20</button>
         {st?.last ? <button onClick={() => quickAlert('PRICE_GTE', +(st.last * 1.03).toFixed(2))}>🔔 Giá ≥ {(st.last * 1.03).toFixed(2)} (+3%)</button> : null}
         {st?.last ? <button onClick={() => quickAlert('PRICE_LTE', +(st.last * 0.97).toFixed(2))}>🔔 Giá ≤ {(st.last * 0.97).toFixed(2)} (−3%)</button> : null}
         <span className="muted">{msg}</span>
       </div>}
-      {st && !full && !isIndex && (
+      {st && !compact && !isIndex && (
         <div className="detail-grid">
           <table className="book">
             <thead><tr><th>KL mua</th><th>Giá mua</th><th>Giá bán</th><th>KL bán</th></tr></thead>

@@ -18,7 +18,7 @@ import type { User } from './lib/api';
 const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
   { k: 'board', icon: '📊', label: 'Bảng giá' },
   { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu' },
-  { k: 'trade', icon: '💹', label: 'Giao dịch giả lập' },
+  { k: 'trade', icon: '💹', label: 'Giao dịch' },
   { k: 'alerts', icon: '🔔', label: 'Cảnh báo' },
   { k: 'admin', icon: '👥', label: 'Quản trị', admin: true },
   { k: 'account', icon: '👤', label: 'Tài khoản' },

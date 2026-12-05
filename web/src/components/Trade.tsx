@@ -5,6 +5,7 @@ import { feed } from '../lib/feed';
 import { useStock } from '../lib/hooks';
 import { fmtPrice, priceClass } from '../lib/format';
 import { loadSymbols } from './SymbolSearch';
+import { StockDetail } from './StockDetail';
 
 // ---------- kiểu dữ liệu từ /api/paper
 interface Order { id: string; at: number; market: 'stock' | 'ps'; sym: string; side: 'B' | 'S'; type: 'LO' | 'MP'; price: number; qty: number; filled: number; avgFill: number; status: string; note: string }
@@ -20,6 +21,7 @@ interface Account {
   stats: { trades: number; closed: number; wins: number; losses: number; winRate: number; avgWin: number; avgLoss: number; best: number; worst: number; maxDrawdown: number };
 }
 
+const DEF_H = 560;
 const vnd = (v: number) => Math.round(v).toLocaleString('vi-VN');
 const sgn = (v: number) => (v > 0 ? '+' : '');
 const pc = (v: number) => (v > 0 ? 'c-up' : v < 0 ? 'c-down' : 'c-ref');
@@ -37,7 +39,11 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
   const [err, setErr] = useState('');
   const [market, setMarket] = useState<'stock' | 'ps'>(() => (localStorage.getItem('tradeMarket') as any) || 'stock');
   const [sym, setSym] = useState(() => localStorage.getItem('tradeSym') || 'FPT');
-  const [tab, setTab] = useState('pos');
+  const [tab, setTab] = useState(() => localStorage.getItem('tradeTab') || 'pos');
+  useEffect(() => { try { localStorage.setItem('tradeTab', tab); } catch { /* */ } }, [tab]);
+  // chiều cao vùng bảng/biểu đồ: kéo thanh dưới đáy để chỉnh, lưu lại cho lần sau
+  const [bookH, setBookH] = useState(() => Number(localStorage.getItem('tradeBookH')) || DEF_H);
+  useEffect(() => { try { localStorage.setItem('tradeBookH', String(bookH)); } catch { /* */ } }, [bookH]);
   const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: 'LO' | 'MP' }>) => void } | null>(null);
 
   const load = () => api<Account>('/paper').then((a) => { setAcc(a); setErr(''); }).catch((e) => setErr(e.message));
@@ -61,11 +67,11 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
         <OrderTicket ref_={ticket} acc={acc} market={market} setMarket={setMarket} sym={sym} setSym={setSym} onDone={(a) => setAcc(a)} onOpenChart={onOpenChart} />
         <section className="trade-book card">
           <div className="tb-tabs">
-            {([['pos', `Danh mục CK (${acc.stocks.length})`], ['ps', `Vị thế phái sinh (${acc.ps.length})`], ['orders', `Sổ lệnh hôm nay${pending ? ` · ${pending} chờ` : ''}`], ['hist', 'Lịch sử lệnh'], ['trades', 'Lịch sử khớp'], ['ledger', 'Biến động số dư'], ['perf', 'Hiệu quả'], ['rank', 'Xếp hạng']] as const).map(([k, l]) => (
+            {([['pos', `Danh mục CK (${acc.stocks.length})`], ['ps', `Vị thế phái sinh (${acc.ps.length})`], ['orders', `Sổ lệnh hôm nay${pending ? ` · ${pending} chờ` : ''}`], ['hist', 'Lịch sử lệnh'], ['trades', 'Lịch sử khớp'], ['ledger', 'Biến động số dư'], ['perf', 'Hiệu quả'], ['chart', '📈 Biểu đồ kỹ thuật']] as const).map(([k, l]) => (
               <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
-          <div className="tb-body">
+          <div className={`tb-body${tab === 'chart' ? ' tb-chart' : ''}`} style={{ height: bookH }}>
             {tab === 'pos' && <Positions acc={acc} onSell={(p) => pick(p.sym, 'stock', { side: 'S', qty: p.avail, price: p.last })} onBuy={(p) => pick(p.sym, 'stock', { side: 'B', price: p.last })} onChart={onOpenChart} />}
             {tab === 'ps' && <PsPositions acc={acc} onClose={(p) => pick(p.sym, 'ps', { side: p.side === 'LONG' ? 'S' : 'B', qty: p.qty, type: 'MP' })} onChart={onOpenChart} />}
             {tab === 'orders' && <Orders list={acc.orders} onCancel={async (o) => { try { setAcc(await api(`/paper/orders/${o.id}`, { method: 'DELETE' })); } catch (e: any) { alert(e.message); } }} />}
@@ -73,8 +79,17 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
             {tab === 'trades' && <Trades list={acc.trades} />}
             {tab === 'ledger' && <LedgerView list={acc.ledger} />}
             {tab === 'perf' && <Performance acc={acc} />}
-            {tab === 'rank' && <Ranking />}
+            {tab === 'chart' && <StockDetail key={sym} sym={sym} embed full={false} wide={false} onWide={() => {}} onClose={() => {}}
+              onFull={() => onOpenChart(sym)} onPick={(x) => { setMarket(x.startsWith('VN30F') ? 'ps' : 'stock'); setSym(x); }} />}
           </div>
+          <div className="tb-resize" title="Kéo xuống/lên để chỉnh chiều cao · nhấp đúp để đặt lại" onDoubleClick={() => setBookH(DEF_H)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              const y0 = e.clientY, h0 = bookH;
+              const mv = (ev: PointerEvent) => setBookH(Math.max(220, Math.min(2000, h0 + ev.clientY - y0)));
+              const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('resizing', 'resizing-h'); };
+              addEventListener('pointermove', mv); addEventListener('pointerup', up); document.body.classList.add('resizing', 'resizing-h');
+            }}><span /></div>
         </section>
       </div>
     </div>
@@ -96,7 +111,7 @@ function Summary({ acc, onReset }: { acc: Account; onReset: (cap: number) => voi
   return (
     <section className="trade-sum">
       <div className="ts-head">
-        <div><b>💼 Tài khoản giả lập</b> <span className="muted">· vốn {vnd(acc.capital)}đ · mở {new Date(acc.createdAt).toLocaleDateString('vi-VN')}</span></div>
+        <div><b>💼 Tài khoản</b> <span className="muted">· vốn {vnd(acc.capital)}đ · mở {new Date(acc.createdAt).toLocaleDateString('vi-VN')}</span></div>
         <span className={`ts-session ${acc.canMatch ? 'on' : ''}`} title={acc.canMatch ? 'Lệnh được khớp theo giá thị trường realtime' : 'Ngoài giờ: lệnh LO được nhận và chờ đến phiên giao dịch; lệnh MP chỉ đặt trong giờ'}>
           ● {SESSION[acc.session] || acc.session}{acc.canMatch ? ' — đang khớp lệnh' : ' — lệnh LO chờ phiên'}</span>
         <div className="ts-reset">
@@ -368,6 +383,8 @@ function Performance({ acc }: { acc: Account }) {
     <div className="perf-wrap">
       <div className="perf-cards">{cards.map(([k, v]) => <div key={k}><span>{k}</span>{v}</div>)}</div>
       <div className="perf-chart"><div className="muted note">Tài sản ròng (NAV) theo ngày — đường xám là vốn ban đầu</div><div ref={el} style={{ height: 240 }} /></div>
+      <h4 className="perf-h">🏆 Xếp hạng người chơi</h4>
+      <Ranking />
     </div>
   );
 }

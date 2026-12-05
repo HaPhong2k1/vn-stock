@@ -182,7 +182,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const [btRes, setBtRes] = useState<BtResult | null>(null);
   const [smcOpen, setSmcOpen] = useState(false);
   useEffect(() => saveLS('smc', smcS), [smcS]);
-  // ---- Elliott Wave Analyzer Pro (Ahmad PRO)
+  // ---- Elliott Wave Analyzer Pro (Sóng thần)
   const [ewS, setEwS] = useState<EwOptions & { enabled: boolean }>(() => load('ew', { ...EW_DEFAULTS, enabled: false }));
   useEffect(() => saveLS('ew', ewS), [ewS]);
   const [ewOpen, setEwOpen] = useState(false);
@@ -191,7 +191,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const lastLegendAt = useRef(0);
   const legendFilled = useRef(false);
   const prevBtr = useRef<BtResult | null>(null);
-  /** Khoảng trống bên phải biểu đồ: Ahmad PRO vẽ vùng MUA/BÁN & mục tiêu ra phía tương lai */
+  /** Khoảng trống bên phải biểu đồ: Sóng thần vẽ vùng MUA/BÁN & mục tiêu ra phía tương lai */
   const rightPad = () => (opts.current.ewS.enabled ? Math.round(opts.current.ewS.zoneWidth * 1.6) + 14 : 5);
   const ewHtf = useRef<{ sym: string; d: Bar[]; w: Bar[] }>({ sym: '', d: [], w: [] });
   useEffect(() => saveLS('emaCross', ema), [ema]);
@@ -422,7 +422,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     }
     marks.sort((p, q) => (p.time as number) - (q.time as number));
     x.candle.setMarkers(marks);
-    // Ahmad PRO: dữ liệu khung Ngày/Tuần để chấm xu hướng đa khung (cắt theo nến cuối khi đang replay)
+    // Sóng thần: dữ liệu khung Ngày/Tuần để chấm xu hướng đa khung (cắt theo nến cuối khi đang replay)
     let ew: EwResult | null = null;
     const { ewS } = opts.current;
     if (ewS.enabled && b.length > 20) {
@@ -464,14 +464,14 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   }, [sym, res]);
   redrawRef.current = redraw;
   useEffect(() => { render(); }, [ov, osc, smcS, ema, bt, fpS, inds, chartType, ewS, render]);
-  // Bật Ahmad PRO: nới khung nhìn sang phải để thấy vùng MUA/BÁN và mục tiêu
+  // Bật Sóng thần: nới khung nhìn sang phải để thấy vùng MUA/BÁN và mục tiêu
   useEffect(() => {
     const x = s.current, n = bars.current.length;
     if (!ewS.enabled || !x.chart || x.dead || !n) return;
     const r = x.chart.timeScale().getVisibleLogicalRange();
     if (r && r.to < n + rightPad() - 2) { const nr = { from: r.from, to: n + rightPad() }; x.chart.timeScale().setVisibleLogicalRange(nr); x.chart2.timeScale().setVisibleLogicalRange(nr); }
   }, [ewS.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Ahmad PRO cần nến Ngày & Tuần (xu hướng đa khung) — tải khi bật, làm mới mỗi phút
+  // Sóng thần cần nến Ngày & Tuần (xu hướng đa khung) — tải khi bật, làm mới mỗi phút
   useEffect(() => {
     if (!ewS.enabled) return;
     let dead = false;
@@ -727,7 +727,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     { id: 'bb', name: 'Bollinger Bands (20, 2)', desc: 'Dải biến động quanh MA20', on: !!ov.bb, toggle: () => setOv((o: any) => ({ ...o, bb: !o.bb })), group: 'overlay' },
     { id: 'sig', name: 'Tín hiệu MUA/BÁN cắt MA20', desc: 'Mũi tên khi giá đóng cửa cắt MA20', on: !!ov.signals, toggle: () => setOv((o: any) => ({ ...o, signals: !o.signals })), group: 'overlay' },
     { id: 'smc', name: 'Smart Money Concepts [LuxAlgo]', desc: 'BOS/CHoCH, Order Block, FVG, EQH/EQL, Premium/Discount', on: smcS.enabled, toggle: () => setSmcS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
-    { id: 'ew', name: 'Elliott Wave Analyzer Pro (Ahmad PRO)', desc: 'Sóng Elliott 1-5 / A-B-C / tam giác / WXY, vùng MUA-BÁN, mục tiêu, dừng lỗ, khuyến nghị', on: ewS.enabled, toggle: () => setEwS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
+    { id: 'ew', name: 'Sóng thần (Elliott Wave Analyzer Pro)', desc: 'Sóng Elliott 1-5 / A-B-C / tam giác / WXY, vùng MUA-BÁN, mục tiêu, dừng lỗ, khuyến nghị', on: ewS.enabled, toggle: () => setEwS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'fp', name: 'Footprint (Bid x Ask)', desc: 'KL mua/bán chủ động theo từng mức giá', on: fpS.enabled, toggle: () => setFpS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'emax', name: `EMA cross ${bt.fast}/${bt.slow} BUY/SELL + Backtest`, desc: 'Chiến lược giao cắt EMA (che_trader)', on: ema.enabled, toggle: () => setEma((v: any) => ({ ...v, enabled: !v.enabled })), group: 'special' },
   ];
@@ -888,8 +888,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         <button className={ov.signals ? 'on' : ''} onClick={() => setOv({ ...ov, signals: !ov.signals })}>▲ Tín hiệu MA20</button>
         <button className={smcS.enabled ? 'on' : ''} onClick={() => setSmcS({ ...smcS, enabled: !smcS.enabled })}>◆ SMC</button>
         <button className="gear" onClick={() => setSmcOpen((v) => !v)} title="Cài đặt SMC">⚙</button>
-        <button className={ewS.enabled ? 'on' : ''} onClick={() => setEwS({ ...ewS, enabled: !ewS.enabled })} title="Elliott Wave Analyzer Pro: nhận dạng sóng Elliott, vùng mua/bán, mục tiêu">🌊 Ahmad PRO</button>
-        <button className="gear" onClick={() => setEwOpen((v) => !v)} title="Cài đặt Ahmad PRO">⚙</button>
+        <button className={ewS.enabled ? 'on' : ''} onClick={() => setEwS({ ...ewS, enabled: !ewS.enabled })} title="Elliott Wave Analyzer Pro: nhận dạng sóng Elliott, vùng mua/bán, mục tiêu">🌊 Sóng thần</button>
+        <button className="gear" onClick={() => setEwOpen((v) => !v)} title="Cài đặt Sóng thần">⚙</button>
         <button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
           onClick={() => setFpS({ ...fpS, enabled: !fpS.enabled })}>👣 Footprint</button>
         <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button>
@@ -937,7 +937,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
               <label key={k}><input type="checkbox" checked={!!ewS[k]} onChange={(e) => setEwS({ ...ewS, [k]: e.target.checked, enabled: true })} /> {l}</label>
             ))}
           </div>
-          <div className="muted note">Elliott Wave Analyzer Pro ("Ahmad PRO") — port từ Pine Script, giấy phép Mozilla Public License 2.0. Sóng chỉ được xác nhận sau {ewS.pivotLen} nến (pivot) nên mẫu sóng có thể thay đổi khi có nến mới. Không phải khuyến nghị đầu tư.</div>
+          <div className="muted note">Sóng thần — dựa trên "Elliott Wave Analyzer Pro", port từ Pine Script, giấy phép Mozilla Public License 2.0. Sóng chỉ được xác nhận sau {ewS.pivotLen} nến (pivot) nên mẫu sóng có thể thay đổi khi có nến mới. Không phải khuyến nghị đầu tư.</div>
         </div>
       )}
       {smcOpen && (

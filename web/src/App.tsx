@@ -10,9 +10,19 @@ import { Screener } from './components/Screener';
 import { Alerts } from './components/Alerts';
 import { Toasts } from './components/Toasts';
 import { Admin } from './components/Admin';
-import { api, type User } from './lib/api';
+import { TradeView } from './components/Trade';
+import { Account } from './components/Account';
+import type { User } from './lib/api';
 
-const VIEWS = [['board', '📊 Bảng giá'], ['screener', '🔎 Bộ lọc & Tín hiệu'], ['alerts', '🔔 Cảnh báo']] as const;
+// Menu dọc bên trái
+const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
+  { k: 'board', icon: '📊', label: 'Bảng giá' },
+  { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu' },
+  { k: 'trade', icon: '💹', label: 'Giao dịch giả lập' },
+  { k: 'alerts', icon: '🔔', label: 'Cảnh báo' },
+  { k: 'admin', icon: '👥', label: 'Quản trị', admin: true },
+  { k: 'account', icon: '👤', label: 'Tài khoản' },
+];
 
 const TABS = ['WATCH', 'VN30', 'PS', 'HOSE', 'HNX30', 'HNX', 'UPCOM'] as const;
 const LABEL: Record<string, string> = { PS: 'Phái sinh', WATCH: '★ Danh mục', VN30: 'VN30', HOSE: 'HOSE', HNX30: 'HNX30', HNX: 'HNX', UPCOM: 'UPCOM' };
@@ -21,13 +31,17 @@ function loadWatch(): string[] {
   try { return JSON.parse(localStorage.getItem('watch') || '["FPT","VNM","HPG","SSI","MWG","VCB"]'); } catch { return []; }
 }
 
-export default function App({ user, onLogout }: { user: User; onLogout: () => void }) {
+export default function App({ user, onLogout, onUser }: { user: User; onLogout: () => void; onUser: (u: User) => void }) {
   const f = useGlobal();
   const [tab, setTab] = useState<string>(() => { try { return localStorage.getItem('tab') || 'VN30'; } catch { return 'VN30'; } });
   const [watch, setWatch] = useState<string[]>(loadWatch);
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
-  const [view, setView] = useState<string>('board');
+  const [view, setViewRaw] = useState<string>(() => { try { return localStorage.getItem('view') || 'board'; } catch { return 'board'; } });
+  const setView = (v: string) => { setViewRaw(v); try { localStorage.setItem('view', v); } catch { /* */ } };
+  const [navMini, setNavMini] = useState(() => { try { return localStorage.getItem('navMini') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('navMini', navMini ? '1' : '0'); } catch { /* */ } }, [navMini]);
+  const [extraSubs, setExtraSubs] = useState<string[]>([]); // mã cần giá realtime ở màn Giao dịch
   const [wide, setWide] = useState(false);
   const [full, setFull] = useState(false);
   useEffect(() => {
@@ -49,8 +63,8 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
   // Đăng ký realtime cho các mã của tab hiện tại + mã đang xem chi tiết
   useEffect(() => {
     const base = view === 'board' && !full ? syms : []; // toàn màn hình: bảng giá bị che => không cần nhận giá
-    feed.subscribe([...base, 'VN30F1M', ...(pick ? [pick] : []), ...(full ? watch : [])]); // biểu đồ toàn màn hình: giá danh mục ở bảng phụ // VN30F1M luôn hiển thị trên thanh chỉ số
-  }, [syms, pick, view, full, watch]);
+    feed.subscribe([...base, 'VN30F1M', ...(pick ? [pick] : []), ...(full ? watch : []), ...(view === 'trade' ? extraSubs : [])]); // biểu đồ toàn màn hình: giá danh mục ở bảng phụ // VN30F1M luôn hiển thị trên thanh chỉ số
+  }, [syms, pick, view, full, watch, extraSubs]);
 
   const toggleWatch = useCallback((s: string) => setWatch((w) => (w.includes(s) ? w.filter((x) => x !== s) : [...w, s])), []);
 
@@ -65,14 +79,22 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
   return (
     <div className={`app${full && pick ? ' fs' : ''}`}>
       <header>
-        <div className="brand">📈 VN Stock <small>Realtime</small></div>
-        <div className="views">
-          {VIEWS.map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}
-          {user.role === 'admin' && <button className={view === 'admin' ? 'on' : ''} onClick={() => setView('admin')}>👥 Quản trị</button>}
-          <UserMenu user={user} onLogout={onLogout} />
-        </div>
+        <div className="brand">🌊 Gió Bắt Sóng</div>
         <IndexBar onPick={openFull} />
       </header>
+      <div className="layout">
+        <aside className={`sidebar${navMini ? ' mini' : ''}`}>
+          {NAV.filter((n) => !n.admin || user.role === 'admin').map((n) => (
+            <button key={n.k} className={view === n.k ? 'on' : ''} onClick={() => setView(n.k)} title={n.label}><i>{n.icon}</i><span>{n.label}</span></button>
+          ))}
+          <div className="sb-foot">
+            <button onClick={() => setView('account')} title="Tài khoản" className="sb-user"><i>{(user.name || user.username).slice(0, 1).toUpperCase()}</i>
+              <span><b>{user.name || user.username}</b><small>{user.role === 'admin' ? '★ Quản trị' : 'Người dùng'}</small></span></button>
+            <button onClick={onLogout} title="Đăng xuất"><i>⏏</i><span>Đăng xuất</span></button>
+            <button onClick={() => setNavMini((v) => !v)} title={navMini ? 'Mở rộng menu' : 'Thu gọn menu'}><i>{navMini ? '»' : '«'}</i><span>Thu gọn</span></button>
+          </div>
+        </aside>
+        <div className="content">
       {view === 'board' && <nav className="toolbar">
         {TABS.map((t) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{LABEL[t]}</button>
@@ -84,35 +106,16 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => vo
       <main className={pick ? `with-detail${wide ? ' wide' : ''}` : ''}>
         {view === 'board' && <PriceBoard syms={syms} watch={watchSet} onPick={openFull} onToggleWatch={toggleWatch} />}
         {view === 'screener' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
+        {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} />}
         {view === 'admin' && user.role === 'admin' && <Admin me={user} />}
         {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} />}
+        {view === 'account' && <Account user={user} onUser={onUser} onLogout={onLogout} />}
         {pick && <StockDetail key={pick} sym={pick} wide={wide} onWide={() => setWide((w) => !w)} full={full} onFull={() => setFull((v) => !v)} onClose={() => { setPick(null); setFull(false); }} onPick={setPick} watch={watch} />}
       </main>
+        </div>
+      </div>
       <StatusBar />
       <Toasts />
-    </div>
-  );
-}
-
-/** Menu tài khoản: tên, đổi mật khẩu, đăng xuất */
-function UserMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [open, setOpen] = useState<{ top: number; left: number } | null>(null); // menu nổi (fixed) để không bị header cắt
-  const changePw = async () => {
-    const old = prompt('Mật khẩu hiện tại:'); if (!old) return;
-    const pw = prompt('Mật khẩu mới (tối thiểu 6 ký tự):'); if (!pw) return;
-    if (prompt('Nhập lại mật khẩu mới:') !== pw) { alert('Mật khẩu nhập lại không khớp'); return; }
-    try { await api('/auth/password', { method: 'POST', body: { old, password: pw } }); alert('Đã đổi mật khẩu'); } catch (e: any) { alert(e.message); }
-  };
-  return (
-    <div className="user-menu">
-      <button onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((v) => (v ? null : { top: r.bottom + 4, left: Math.min(r.left, innerWidth - 220) })); }} title={user.username}>👤 {user.name || user.username}{user.role === 'admin' ? ' ★' : ''} ▾</button>
-      {open && (
-        <div className="user-pop" style={{ top: open.top, left: open.left }} onMouseLeave={() => setOpen(null)}>
-          <div className="muted">{user.username} · {user.role === 'admin' ? 'Quản trị viên' : 'Người dùng'}</div>
-          <button onClick={() => { setOpen(null); changePw(); }}>🔑 Đổi mật khẩu</button>
-          <button onClick={() => { setOpen(null); onLogout(); }}>⏏ Đăng xuất</button>
-        </div>
-      )}
     </div>
   );
 }

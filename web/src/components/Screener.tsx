@@ -5,6 +5,14 @@ import { fmtBig } from '../lib/format';
 import { loadSymbols, fold } from './SymbolSearch';
 
 type Pred = (m: Metrics) => boolean;
+// Nhóm bộ lọc (danh sách thả xuống)
+const GROUPS: { id: string; label: string; keys: string[]; strip?: RegExp }[] = [
+  { id: 'ma', label: '📈 Đường trung bình', keys: ['ma10up', 'above10', 'ma10down', 'ma20up', 'ma20down', 'above20', 'uptrend', 'golden'] },
+  { id: 'week', label: '📅 Khung tuần', keys: ['w200', 'w200up'], strip: /^📅 Tuần: / },
+  { id: 'osc', label: '📊 Động lượng & khối lượng', keys: ['rsi30', 'rsi70', 'macd', 'ema', 'emaUp', 'emaDown', 'vol2x', 'bbLow', 'hi52'] },
+  { id: 'ew', label: '🌊 Sóng thần', keys: ['ewBuy', 'ewStrong', 'ewRecBuy', 'ewAccum'], strip: /^🌊 Sóng thần: / },
+  { id: 'smc', label: '◆ SMC', keys: ['smcSupport', 'smcNearSup', 'smcDiscount', 'smcFvg', 'smcChochUp', 'smcBosUp', 'smcTrendUp'], strip: /^◆ SMC: / },
+];
 const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
   { key: 'ma10up', label: '🟢 Vượt lên MA10', hint: 'Phiên trước đóng cửa ≤ MA10, giá hiện tại > MA10 (mới vượt trong phiên này)', test: (m) => m.ma10CrossUp },
   { key: 'above10', label: 'Trên MA10', hint: 'Tất cả mã có giá hiện tại > MA10 (trung bình 10 phiên)', test: (m) => m.aboveMa10 },
@@ -22,10 +30,10 @@ const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
   { key: 'ema', label: 'EMA9 cắt lên EMA21', hint: 'EMA9 vượt EMA21 phiên này', test: (m) => m.ema9CrossUp },
   { key: 'emaUp', label: '🟢 EMA10 cắt lên EMA20 (BUY)', hint: 'Chiến lược EMA cross (che_trader): EMA10 vượt EMA20 phiên này', test: (m) => m.emaCrossUp },
   { key: 'emaDown', label: '🔴 EMA10 cắt xuống EMA20 (SELL)', hint: 'EMA10 xuống dưới EMA20 phiên này', test: (m) => m.emaCrossDown },
-  { key: 'ewBuy', label: '🌊 Ahmad PRO: Tín hiệu MUA', hint: 'Ahmad PRO (Elliott Wave) khung NGÀY: tín hiệu EW = BUY — sóng điều chỉnh giảm (Zigzag/Flat/Tam giác/WXY) đã hoàn tất, kỳ vọng sóng tăng. Đã loại tín hiệu hết hiệu lực (giá đã thủng mức dừng lỗ của mẫu sóng)', test: (m) => ewBuyValid(m) },
-  { key: 'ewStrong', label: '🌊 Ahmad PRO: MUA đồng thuận (tin cậy ≥ 70%)', hint: 'Tín hiệu MUA còn hiệu lực + khuyến nghị tổng hợp BUY/STRONG BUY + độ tin cậy mẫu sóng ≥ 70% (lọc chặt nhất)', test: (m) => ewBuyValid(m) && (m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY') && m.ewConf >= 70 },
-  { key: 'ewRecBuy', label: '🌊 Ahmad PRO: Khuyến nghị BUY / STRONG BUY', hint: 'Khuyến nghị tổng hợp của Ahmad PRO (sóng + EMA + RSI + MACD + Stoch + ADX + xu hướng Tuần/Ngày) ≥ BUY', test: (m) => m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY' },
-  { key: 'ewAccum', label: '🌊 Ahmad PRO: Tích luỹ (ACCUMULATE)', hint: 'Tín hiệu EW = ACCUMULATE — thị trường giảm, RSI/Stoch quá bán, MACD cải thiện: vùng gom dần cho nhà đầu tư dài hạn', test: (m) => m.ewSig === 'ACCUMULATE' },
+  { key: 'ewBuy', label: '🌊 Sóng thần: Tín hiệu MUA', hint: 'Sóng thần (Elliott Wave) khung NGÀY: tín hiệu EW = BUY — sóng điều chỉnh giảm (Zigzag/Flat/Tam giác/WXY) đã hoàn tất, kỳ vọng sóng tăng. Đã loại tín hiệu hết hiệu lực (giá đã thủng mức dừng lỗ của mẫu sóng)', test: (m) => ewBuyValid(m) },
+  { key: 'ewStrong', label: '🌊 Sóng thần: MUA đồng thuận (tin cậy ≥ 70%)', hint: 'Tín hiệu MUA còn hiệu lực + khuyến nghị tổng hợp BUY/STRONG BUY + độ tin cậy mẫu sóng ≥ 70% (lọc chặt nhất)', test: (m) => ewBuyValid(m) && (m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY') && m.ewConf >= 70 },
+  { key: 'ewRecBuy', label: '🌊 Sóng thần: Khuyến nghị BUY / STRONG BUY', hint: 'Khuyến nghị tổng hợp của Sóng thần (sóng + EMA + RSI + MACD + Stoch + ADX + xu hướng Tuần/Ngày) ≥ BUY', test: (m) => m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY' },
+  { key: 'ewAccum', label: '🌊 Sóng thần: Tích luỹ (ACCUMULATE)', hint: 'Tín hiệu EW = ACCUMULATE — thị trường giảm, RSI/Stoch quá bán, MACD cải thiện: vùng gom dần cho nhà đầu tư dài hạn', test: (m) => m.ewSig === 'ACCUMULATE' },
   { key: 'smcSupport', label: '◆ SMC: Giá trong vùng hỗ trợ (OB tăng)', hint: 'Khung NGÀY: giá hiện tại nằm TRONG một Order Block tăng còn hiệu lực (vùng cầu, hộp xanh trên biểu đồ SMC — 5 OB nội bộ + 5 OB swing gần nhất)', test: (m) => m.smcInBullOB },
   { key: 'smcNearSup', label: '◆ SMC: Gần vùng hỗ trợ (≤ 3%)', hint: 'Khung NGÀY: giá trong OB tăng hoặc cách đỉnh OB tăng gần nhất tối đa 3% (sắp về vùng hỗ trợ)', test: (m) => m.smcNearBullOB },
   { key: 'smcDiscount', label: '◆ SMC: Vùng Discount', hint: 'Giá nằm nửa dưới biên swing hiện tại (dưới mức cân bằng 50%) — vùng "giá rẻ" theo SMC', test: (m) => m.smcDiscount },
@@ -38,7 +46,7 @@ const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
   { key: 'hi52', label: 'Đỉnh 52 tuần', hint: 'Giá ≥ 99% đỉnh 52 tuần', test: (m) => !!m.hi52 && m.price >= m.hi52 * 0.99 },
 ];
 
-/** Tín hiệu MUA của Ahmad PRO còn hiệu lực: mức dừng lỗ (đáy mẫu sóng − ATR) vẫn nằm dưới giá */
+/** Tín hiệu MUA của Sóng thần còn hiệu lực: mức dừng lỗ (đáy mẫu sóng − ATR) vẫn nằm dưới giá */
 const ewBuyValid = (m: Metrics) => (m.ewSig === 'BUY' || m.ewSig === 'BUY (Long)') && m.ewStop !== null && m.ewStop < m.price;
 
 type Col = { k: keyof Metrics; label: string; fmt?: (m: Metrics) => string; cls?: (m: Metrics) => string };
@@ -55,7 +63,7 @@ const COLS: Col[] = [
   { k: 'ma50', label: 'MA50', fmt: (m) => n2(m.ma50) },
   { k: 'wMa200', label: 'MA200 tuần', fmt: (m) => n2(m.wMa200) },
   { k: 'distWMa200', label: '% vs MA200T', fmt: (m) => n2(m.distWMa200), cls: (m) => pcCls(m.distWMa200) },
-  { k: 'ewSig', label: 'Ahmad PRO', fmt: (m) => m.ewSig || '—', cls: (m) => (m.ewSig?.includes('BUY') ? 'c-up' : m.ewSig === 'ACCUMULATE' ? 'c-ref' : '') },
+  { k: 'ewSig', label: 'Sóng thần', fmt: (m) => m.ewSig || '—', cls: (m) => (m.ewSig?.includes('BUY') ? 'c-up' : m.ewSig === 'ACCUMULATE' ? 'c-ref' : '') },
   { k: 'ewRec', label: 'Khuyến nghị', fmt: (m) => m.ewRec || '—', cls: (m) => (m.ewRec?.includes('BUY') ? 'c-up' : m.ewRec === 'ACCUMULATE' ? 'c-ref' : m.ewRec?.includes('SELL') ? 'c-down' : '') },
   { k: 'ewConf', label: 'Mẫu sóng', fmt: (m) => (m.ewPat && m.ewPat !== 'No Pattern' && m.ewPat !== 'Scanning...' ? `${m.ewPat} ${Math.round(m.ewConf)}%` : '—') },
   { k: 'ewBuyHigh', label: 'Vùng mua EW', fmt: (m) => (m.ewBuyLow === null || m.ewBuyHigh === null ? '—' : `${m.ewBuyLow.toFixed(2)}–${m.ewBuyHigh.toFixed(2)}`) },
@@ -131,10 +139,14 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
   return (
     <div className="page">
       <div className="filters">
-        <div className="chips">
-          {PRESETS.map((p) => (
-            <button key={p.key} title={p.hint} className={presets.includes(p.key) ? 'on' : ''} onClick={() => toggle(p.key)}>{p.label} <small className="chip-n">{counts[p.key] ?? ''}</small></button>
-          ))}
+        <GroupMenus presets={presets} counts={counts} toggle={toggle} />
+        <div className="chips active-chips">
+          <span className="muted">Đang lọc:</span>
+          {presets.length ? PRESETS.filter((p) => presets.includes(p.key)).map((p) => (
+            <button key={p.key} title={`${p.hint} — bấm để bỏ`} className="on" onClick={() => toggle(p.key)}>{p.label} <small className="chip-n">{counts[p.key] ?? ''}</small> ✕</button>
+          )) : <span className="muted">chưa chọn bộ lọc nào (hiện tất cả mã) — chọn trong các nhóm ở trên</span>}
+          {presets.length > 1 && <button className="link" onClick={() => presets.forEach((k) => toggle(k))}>Xoá tất cả</button>}
+          {presets.length > 1 && <span className="muted note">(mã phải thoả TẤT CẢ điều kiện)</span>}
         </div>
         <div className="frow">
           <label>Sàn <select value={ex} onChange={(e) => setEx(e.target.value)}>{['ALL', 'HOSE', 'HNX', 'UPCOM'].map((x) => <option key={x}>{x}</option>)}</select></label>
@@ -178,7 +190,7 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
                   {m.ema9CrossUp && <span className="tag">EMA9↑</span>}
                   {m.emaCrossUp && <span className="tag buy">BUY · EMA10↑20</span>}
                   {m.emaCrossDown && <span className="tag sell">SELL · EMA10↓20</span>}
-                  {ewBuyValid(m) && <span className="tag buy" title={`Ahmad PRO: ${m.ewPat} · ${m.ewRec}`}>🌊 BUY</span>}
+                  {ewBuyValid(m) && <span className="tag buy" title={`Sóng thần: ${m.ewPat} · ${m.ewRec}`}>🌊 BUY</span>}
                   {m.smcInBullOB && <span className="tag buy" title={`${m.smcSupKind}: ${m.smcSupLow}–${m.smcSupHigh}`}>HT SMC</span>}
                   {m.smcBullChoch && <span className="tag buy">CHoCH↑</span>}
                   {m.smcBearChoch && <span className="tag sell">CHoCH↓</span>}
@@ -193,6 +205,43 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
 
         {data && !rows.length && <div className="empty">Không có mã nào thỏa điều kiện.</div>}
       </div>
+    </div>
+  );
+}
+
+/** Các nút nhóm bộ lọc, bấm mở danh sách thả xuống để chọn (có số mã thoả mỗi điều kiện) */
+function GroupMenus({ presets, counts, toggle }: { presets: string[]; counts: Record<string, number>; toggle: (k: string) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const f = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(null); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(null); } };
+    document.addEventListener('mousedown', f); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', f); document.removeEventListener('keydown', k); };
+  }, [open]);
+  return (
+    <div className="grp-menus" ref={root}>
+      {GROUPS.map((g) => {
+        const sel = g.keys.filter((k) => presets.includes(k)).length;
+        return (
+          <div key={g.id} className="grp">
+            <button className={`grp-btn${sel ? ' on' : ''}${open === g.id ? ' open' : ''}`} onClick={() => setOpen(open === g.id ? null : g.id)}>
+              {g.label}{sel ? <b className="grp-n">{sel}</b> : null} <span className="caret">▾</span></button>
+            {open === g.id && (
+              <div className="grp-pop">
+                {g.keys.map((k) => PRESETS.find((p) => p.key === k)!).map((p) => (
+                  <label key={p.key} className={presets.includes(p.key) ? 'on' : ''} title={p.hint}>
+                    <input type="checkbox" checked={presets.includes(p.key)} onChange={() => toggle(p.key)} />
+                    <span className="grp-l">{g.strip ? p.label.replace(g.strip, '') : p.label}<small>{p.hint}</small></span>
+                    <span className="chip-n">{counts[p.key] ?? ''}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

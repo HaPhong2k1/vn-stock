@@ -23,7 +23,7 @@ export function Root() {
   useEffect(() => { if (user) feed.connect(); }, [user]);
 
   if (!me) return <div className="login-wrap"><div className="login-card muted">Đang tải…</div></div>;
-  if (user) return <App user={user} onLogout={async () => { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}); feed.disconnect(); setMe({ setup: false }); }} />;
+  if (user) return <App user={user} onUser={(u) => setMe({ user: u })} onLogout={async () => { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}); feed.disconnect(); setMe({ setup: false }); }} />;
   return <Login setup={'setup' in me && me.setup} onDone={(u) => setMe({ user: u })} />;
 }
 
@@ -55,7 +55,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
-        <div className="login-brand">📈 VN Stock <small>Realtime</small></div>
+        <div className="login-brand">🌊 Gió Bắt Sóng</div>
         {setup ? <>
           <h2>Tạo tài khoản quản trị</h2>
           <p className="muted note">Hệ thống chưa có tài khoản nào. Tài khoản tạo ở đây là <b>quản trị viên</b> — dùng để duyệt / khoá người dùng khác.</p>

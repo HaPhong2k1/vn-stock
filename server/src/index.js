@@ -19,6 +19,7 @@ import { startKeepAlive } from './keepalive.js';
 import { TickCollector } from './ticks.js';
 import { Candles } from './candles.js';
 import { Auth, COOKIE, readCookie } from './auth.js';
+import { PaperTrading } from './paper.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 
@@ -35,6 +36,9 @@ const candles = new Candles(store, ticks, daily);
 await alerts.init();
 const auth = new Auth(storage);
 await auth.init();
+// PAPER_ALWAYS_OPEN=1: chỉ để thử nghiệm ngoài giờ (khớp lệnh giả lập cả khi thị trường đóng cửa)
+const paper = new PaperTrading(store, storage, console, process.env.PAPER_ALWAYS_OPEN === '1' ? { isOpen: () => true } : {});
+await paper.init();
 const app = express();
 app.set('trust proxy', 1); // Render đứng sau proxy HTTPS
 app.use(compression());
@@ -113,6 +117,16 @@ app.post('/api/auth/password', asyncH(async (req) => {
   await auth.setPassword(req.user.username, req.body?.password);
   return { ok: true };
 }));
+
+// Sửa thông tin tài khoản của chính mình
+app.patch('/api/auth/me', asyncH(async (req) => auth.publicUser(await auth.updateUser(req.user.username, { name: req.body?.name }))));
+
+// ---- Giao dịch giả lập
+app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username)));
+app.post('/api/paper/orders', asyncH(async (req) => { const o = paper.place(req.user.username, req.body || {}); return { order: o, account: paper.view(req.user.username) }; }));
+app.delete('/api/paper/orders/:id', asyncH(async (req) => { paper.cancel(req.user.username, req.params.id); return paper.view(req.user.username); }));
+app.post('/api/paper/reset', asyncH(async (req) => paper.reset(req.user.username, req.body?.capital)));
+app.get('/api/paper/leaderboard', asyncH(async () => paper.leaderboard()));
 
 // ---- Quản trị
 const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('Chỉ dành cho quản trị viên'), { status: 403 }); };
@@ -234,6 +248,7 @@ const server = http.createServer(app);
 const hub = createHub(server, store, provider, console, { authenticate: (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE)) });
 analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
 alerts.onFire((ev, a) => hub.sendTo(ev.owner, { type: 'alert', d: ev, alert: a }));
+paper.onEvent((username, ev) => hub.sendTo('u:' + username, { type: 'paper', d: ev }));
 server.listen(config.port, () => console.log(`[server] http://localhost:${config.port} (provider=${config.provider})`));
 startKeepAlive();
 provider.start()

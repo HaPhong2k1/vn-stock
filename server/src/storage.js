@@ -111,6 +111,16 @@ class FileStorage {
   async sessionSave(sess) { const l = (this.data.sessions ||= []); const i = l.findIndex((x) => x.id === sess.id); if (i >= 0) l[i] = sess; else l.push(sess); this.flush(); }
   async sessionDelete(id) { this.data.sessions = (this.data.sessions || []).filter((x) => x.id !== id); this.flush(); }
   async sessionsDeleteUser(username) { this.data.sessions = (this.data.sessions || []).filter((x) => x.username !== username); this.flush(); }
+
+  // ---- Giao dịch giả lập (file riêng)
+  paperFile() { return path.join(path.dirname(this.file), 'paper.json'); }
+  async paperLoadAll() { try { return Object.values(JSON.parse(fs.readFileSync(this.paperFile(), 'utf8'))); } catch { return []; } }
+  async paperSave(acc) {
+    let all = {}; try { all = JSON.parse(fs.readFileSync(this.paperFile(), 'utf8')); } catch { /* mới */ }
+    all[acc.username] = acc;
+    fs.mkdirSync(path.dirname(this.paperFile()), { recursive: true });
+    fs.writeFileSync(this.paperFile(), JSON.stringify(all));
+  }
 }
 
 class PgStorage {
@@ -134,6 +144,7 @@ class PgStorage {
       CREATE TABLE IF NOT EXISTS footprint (
         sym TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, data JSONB NOT NULL, PRIMARY KEY (sym, kind, day));
       CREATE TABLE IF NOT EXISTS app_users (username TEXT PRIMARY KEY, data JSONB NOT NULL);
+      CREATE TABLE IF NOT EXISTS paper_accounts (username TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ DEFAULT now());
       CREATE TABLE IF NOT EXISTS app_sessions (id TEXT PRIMARY KEY, username TEXT NOT NULL, expires BIGINT NOT NULL, data JSONB NOT NULL);`);
   }
   async loadAlerts() { return (await this.pool.query('SELECT data FROM alerts')).rows.map((r) => r.data); }
@@ -175,4 +186,6 @@ class PgStorage {
   async sessionSave(sess) { await this.pool.query('INSERT INTO app_sessions(id, username, expires, data) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET expires = EXCLUDED.expires, data = EXCLUDED.data', [sess.id, sess.username, sess.expires, sess]); }
   async sessionDelete(id) { await this.pool.query('DELETE FROM app_sessions WHERE id = $1', [id]); }
   async sessionsDeleteUser(username) { await this.pool.query('DELETE FROM app_sessions WHERE username = $1', [username]); }
+  async paperLoadAll() { return (await this.pool.query('SELECT data FROM paper_accounts')).rows.map((r) => r.data); }
+  async paperSave(acc) { await this.pool.query('INSERT INTO paper_accounts(username, data) VALUES ($1,$2) ON CONFLICT (username) DO UPDATE SET data = EXCLUDED.data, updated_at = now()', [acc.username, acc]); }
 }

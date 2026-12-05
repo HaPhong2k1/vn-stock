@@ -91,8 +91,8 @@ Cảnh báo gắn với ID ẩn danh của trình duyệt (chưa có đăng nh�
 MA20, MA50, Bollinger(20,2), RSI(14), MACD(12,26,9), mũi tên MUA/BÁN tại các điểm giá đóng cửa cắt MA20; nến cuối và
 chỉ báo cập nhật realtime. Nút tạo cảnh báo nhanh ngay trong khung chi tiết mã.
 
-### Elliott Wave Analyzer Pro ("Ahmad PRO")
-Nút **🌊 Ahmad PRO** trên biểu đồ (⚙ để cài đặt): nhận dạng sóng đẩy 1-2-3-4-5, zigzag/flat A-B-C, tam giác A-B-C-D-E,
+### Sóng thần (Elliott Wave Analyzer Pro)
+Nút **🌊 Sóng thần** trên biểu đồ (⚙ để cài đặt): nhận dạng sóng đẩy 1-2-3-4-5, zigzag/flat A-B-C, tam giác A-B-C-D-E,
 diagonal, W-X-Y / W-X-Y-X-Z; vẽ khung vùng điều chỉnh, vùng MUA / BÁN, mục tiêu sóng, Entry, STOP; bảng thông tin
 khuyến nghị tổng hợp (sóng + EMA + RSI + MACD + Stoch + ADX + xu hướng khung Tuần/Ngày). Chế độ ⚡ Long/Short cho phái sinh.
 > ⚖️ `shared/ewave.js` là bản chuyển từ Pine Script "Elliott Wave Analyzer Pro", giấy phép Mozilla Public License 2.0
@@ -177,3 +177,12 @@ Kiến trúc provider tách riêng (`server/src/providers/`) để thay nguồn 
 - Trang **👥 Quản trị**: số người đang online / số tab, ai dùng trong 24h, duyệt / khoá / mở / xoá, đổi vai trò, đặt lại mật khẩu,
   đăng xuất từ xa, và tình trạng server (CPU, độ trễ xử lý, RAM, số yêu cầu/phút).
 - Cảnh báo giá gắn với tài khoản (đăng nhập ở thiết bị nào cũng thấy).
+
+## Giao dịch giả lập (menu 💹)
+- Mỗi tài khoản có vốn ảo mặc định **1 tỷ đồng** (chọn 100 triệu – 10 tỷ, bấm "Làm lại" để bắt đầu lại). Không dùng tiền thật.
+- **Cơ sở**: lệnh LO / MP, lô 100, bước giá theo sàn, biên Trần/Sàn, phí 0,15% mỗi chiều + thuế bán 0,1%, cổ phiếu về T+2.
+- **Phái sinh VN30F**: Long/Short, 1 điểm = 100.000đ, ký quỹ 17%, phí 20.000đ/HĐ/chiều + thuế; đóng vị thế bằng lệnh ngược chiều.
+- Khớp theo giá thị trường realtime trong giờ giao dịch; lệnh chưa khớp hết hiệu lực cuối ngày.
+- Màn hình: tổng quan tài sản (NAV, lãi/lỗ, sức mua, ký quỹ), phiếu lệnh có bảng giá 3 bước, danh mục, vị thế PS, sổ lệnh (huỷ lệnh),
+  lịch sử khớp, **biến động số dư**, **hiệu quả** (đường NAV, tỷ lệ thắng, lãi/lỗ TB, MDD) và **xếp hạng** người chơi.
+- Dữ liệu lưu trong database (bảng `paper_accounts`). Biến `PAPER_ALWAYS_OPEN=1` chỉ dùng để thử nghiệm ngoài giờ.

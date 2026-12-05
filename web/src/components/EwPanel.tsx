@@ -4,7 +4,7 @@ const REC_CLR: Record<string, string> = { 'STRONG BUY': '#00E676', BUY: '#00C853
 const f = (v: number | null | undefined) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Math.abs(v) >= 1000 ? v.toFixed(1) : v.toFixed(2));
 const bias = (b: number) => (b >= 1 ? ['Bullish', '#00E676'] : b <= -1 ? ['Bearish', '#FF5252'] : ['Neutral', '#888']);
 
-/** Bảng thông tin của Ahmad PRO (như table.new trong Pine): khuyến nghị, mẫu sóng, tín hiệu, vùng mua/bán */
+/** Bảng thông tin của Sóng thần (như table.new trong Pine): khuyến nghị, mẫu sóng, tín hiệu, vùng mua/bán */
 export function EwPanel({ r, offsetTop = 0 }: { r: EwResult; offsetTop?: number }) {
   const o = r.opts;
   const rc = REC_CLR[r.rec] || '#FFD600';
@@ -16,7 +16,7 @@ export function EwPanel({ r, offsetTop = 0 }: { r: EwResult; offsetTop?: number 
   const t = r.ta, tf = r.tf, d = r.depth;
   return (
     <div className="ew-panel" style={{ top: 6 + offsetTop }} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="ew-head"><span>Ahmad PRO</span><b style={{ color: o.useLeverage ? '#FF9800' : '#00E676' }}>{o.useLeverage ? `LONG/SHORT ${o.leverageX}x` : 'SPOT'}</b></div>
+      <div className="ew-head"><span>Sóng thần</span><b style={{ color: o.useLeverage ? '#FF9800' : '#00E676' }}>{o.useLeverage ? `LONG/SHORT ${o.leverageX}x` : 'SPOT'}</b></div>
       <div className="ew-row ew-rec" style={{ background: rc + '33', color: rc }}><span>Khuyến nghị</span><b>{r.rec === 'STRONG BUY' || r.rec === 'STRONG SELL' ? `★ ${r.rec} ★` : r.rec}</b></div>
       {row('Mẫu sóng', r.pat)}
       {row('Pha', r.phase || '—', r.phase ? '#00E676' : undefined)}

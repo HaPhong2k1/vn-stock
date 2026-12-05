@@ -98,6 +98,9 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
 
 function Summary({ acc, onReset }: { acc: Account; onReset: (cap: number) => void }) {
   const [cap, setCap] = useState(1e9);
+  // Thu gọn: chỉ còn 1 dòng (NAV · lãi/lỗ · sức mua) để phần bên dưới có thêm chiều cao
+  const [mini, setMini] = useState(() => { try { return localStorage.getItem('tradeSumMini') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('tradeSumMini', mini ? '1' : '0'); } catch { /* */ } }, [mini]);
   const items: [string, React.ReactNode, string?][] = [
     ['Tài sản ròng (NAV)', <b>{vnd(acc.nav)}</b>],
     ['Lãi/lỗ tổng', <b className={pc(acc.pnl)}>{sgn(acc.pnl)}{vnd(acc.pnl)} <small>({sgn(acc.pnlPct)}{acc.pnlPct.toFixed(2)}%)</small></b>, `So với vốn ban đầu ${vnd(acc.capital)}đ`],
@@ -109,17 +112,24 @@ function Summary({ acc, onReset }: { acc: Account; onReset: (cap: number) => voi
     ['Lãi/lỗ PS chưa chốt', <b className={pc(acc.psUnreal)}>{sgn(acc.psUnreal)}{vnd(acc.psUnreal)}</b>],
   ];
   return (
-    <section className="trade-sum">
+    <section className={`trade-sum${mini ? ' mini' : ''}`}>
       <div className="ts-head">
-        <div><b>💼 Tài khoản</b> <span className="muted">· vốn {vnd(acc.capital)}đ · mở {new Date(acc.createdAt).toLocaleDateString('vi-VN')}</span></div>
+        <button className="ts-toggle" onClick={() => setMini((v) => !v)} title={mini ? 'Mở rộng thông tin tài khoản' : 'Thu nhỏ để phần bên dưới hiển thị dài hơn'}>{mini ? '▸' : '▾'}</button>
+        <div><b>💼 Tài khoản</b>{!mini && <span className="muted"> · vốn {vnd(acc.capital)}đ · mở {new Date(acc.createdAt).toLocaleDateString('vi-VN')}</span>}</div>
+        {mini && <div className="ts-inline">
+          <span>NAV <b>{vnd(acc.nav)}</b></span>
+          <span>Lãi/lỗ <b className={pc(acc.pnl)}>{sgn(acc.pnl)}{vnd(acc.pnl)} ({sgn(acc.pnlPct)}{acc.pnlPct.toFixed(2)}%)</b></span>
+          <span>Hôm nay <b className={pc(acc.todayPnl)}>{sgn(acc.todayPnl)}{vnd(acc.todayPnl)}</b></span>
+          <span>Sức mua <b className="c-up">{vnd(Math.max(0, acc.buyingPower))}</b></span>
+        </div>}
         <span className={`ts-session ${acc.canMatch ? 'on' : ''}`} title={acc.canMatch ? 'Lệnh được khớp theo giá thị trường realtime' : 'Ngoài giờ: lệnh LO được nhận và chờ đến phiên giao dịch; lệnh MP chỉ đặt trong giờ'}>
           ● {SESSION[acc.session] || acc.session}{acc.canMatch ? ' — đang khớp lệnh' : ' — lệnh LO chờ phiên'}</span>
-        <div className="ts-reset">
+        {!mini && <div className="ts-reset">
           <select value={cap} onChange={(e) => setCap(+e.target.value)}>{[100e6, 500e6, 1e9, 2e9, 5e9, 10e9].map((v) => <option key={v} value={v}>{v >= 1e9 ? `${v / 1e9} tỷ` : `${v / 1e6} triệu`}</option>)}</select>
           <button onClick={() => onReset(cap)} title="Xoá toàn bộ và bắt đầu lại với số vốn đã chọn">↺ Làm lại</button>
-        </div>
+        </div>}
       </div>
-      <div className="ts-grid">{items.map(([k, v, t]) => <div key={k} title={t}><span>{k}</span>{v}</div>)}</div>
+      {!mini && <div className="ts-grid">{items.map(([k, v, t]) => <div key={k} title={t}><span>{k}</span>{v}</div>)}</div>}
     </section>
   );
 }

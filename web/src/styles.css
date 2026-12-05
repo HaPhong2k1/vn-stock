@@ -573,3 +573,4 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .ts-inline b { margin-left: 4px; font-size: 13px; }
 .ts-inline b:not([class]) { color: var(--text); }
 .ew-invalid { padding: 5px 8px; font-size: 11px; line-height: 1.35; color: #FFB4A9; background: rgba(255, 23, 68, 0.14); border-top: 1px solid rgba(255, 23, 68, 0.35); }
+.ew-note { padding: 4px 8px; font-size: 10.5px; line-height: 1.35; color: #9fe8de; background: rgba(38, 166, 154, 0.12); }

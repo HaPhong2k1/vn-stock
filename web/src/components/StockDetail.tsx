@@ -926,6 +926,13 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
       {ewOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
+            <label title="Cải tiến: xác nhận đáy sớm, vùng mua/dừng lỗ/mục tiêu neo vào đáy sóng, không mua đuổi. Gốc: giống hệt Ahmad PRO trên TradingView">Thuật toán <select value={ewS.mode || 'enhanced'} onChange={(e) => setEwS({ ...ewS, mode: e.target.value as EwOptions['mode'], enabled: true })}>
+              <option value="enhanced">Cải tiến (khuyên dùng)</option><option value="original">Gốc (như TradingView)</option></select></label>
+            {ewS.mode !== 'original' && <>
+              <label title="Xác nhận đáy/đỉnh tạm khi giá đã đảo chiều ≥ N × ATR (nhỏ = sớm hơn nhưng dễ sai hơn)">Xác nhận sớm (×ATR) <input type="number" min={0.5} max={4} step={0.5} value={ewS.earlyAtr} onChange={(e) => setEwS({ ...ewS, earlyAtr: Math.max(0.5, +e.target.value) })} /></label>
+              <label title="Độ cao vùng mua tính từ đáy sóng">Vùng mua (×ATR) <input type="number" min={0.5} max={3} step={0.5} value={ewS.zoneAtr} onChange={(e) => setEwS({ ...ewS, zoneAtr: Math.max(0.5, +e.target.value) })} /></label>
+              <label title="Dừng lỗ = đáy sóng − N × ATR">Dừng lỗ dưới đáy (×ATR) <input type="number" min={0.5} max={3} step={0.5} value={ewS.stopAtr} onChange={(e) => setEwS({ ...ewS, stopAtr: Math.max(0.5, +e.target.value) })} /></label>
+            </>}
             <label><input type="checkbox" checked={ewS.useLeverage} onChange={(e) => setEwS({ ...ewS, useLeverage: e.target.checked, enabled: true })} /> ⚡ Long/Short (phái sinh)</label>
             <label>Đòn bẩy (x) <input type="number" min={1} max={20} step={0.5} value={ewS.leverageX} onChange={(e) => setEwS({ ...ewS, leverageX: Math.max(1, +e.target.value) })} /></label>
             <label>Rủi ro/lệnh (%) <input type="number" min={0.5} max={10} step={0.5} value={ewS.riskPct} onChange={(e) => setEwS({ ...ewS, riskPct: Math.max(0.5, +e.target.value) })} /></label>

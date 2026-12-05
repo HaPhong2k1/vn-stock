@@ -11,12 +11,13 @@ export function EwPanel({ r, offsetTop = 0 }: { r: EwResult; offsetTop?: number 
   const ta = r.score >= 3 ? 'BUY' : r.score >= -1 ? 'HOLD' : 'SELL';
   const taC = ta === 'BUY' ? '#00E676' : ta === 'HOLD' ? '#FFD600' : '#FF5252';
   const confC = r.conf >= 70 ? '#00E676' : r.conf >= 50 ? '#FFD600' : '#FF5252';
-  const sigC = r.sig.includes('BUY') ? '#00E676' : r.sig.includes('Short') ? '#FF1744' : r.sig.includes('ACCUM') ? '#00BCD4' : r.sig.includes('TAKE') ? '#00B0FF' : '#888';
+  const SIG_VN: Record<string, string> = { WAIT: 'CHỜ MUA', WAIT_SHORT: 'CHỜ SHORT' };
+  const sigC = r.sig === 'WAIT' ? '#26A69A' : r.sig.includes('BUY') ? '#00E676' : r.sig.includes('Short') ? '#FF1744' : r.sig.includes('ACCUM') ? '#00BCD4' : r.sig.includes('TAKE') ? '#00B0FF' : '#888';
   const row = (k: string, v: React.ReactNode, c?: string) => <div className="ew-row"><span>{k}</span><b style={c ? { color: c } : undefined}>{v}</b></div>;
   const t = r.ta, tf = r.tf, d = r.depth;
   return (
     <div className="ew-panel" style={{ top: 6 + offsetTop }} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="ew-head"><span>Sóng thần</span><b style={{ color: o.useLeverage ? '#FF9800' : '#00E676' }}>{o.useLeverage ? `LONG/SHORT ${o.leverageX}x` : 'SPOT'}</b></div>
+      <div className="ew-head"><span>Sóng thần{o.mode === 'original' ? ' (gốc)' : ''}</span><b style={{ color: o.useLeverage ? '#FF9800' : '#00E676' }}>{o.useLeverage ? `LONG/SHORT ${o.leverageX}x` : 'SPOT'}</b></div>
       <div className="ew-row ew-rec" style={{ background: rc + '33', color: rc }}><span>Khuyến nghị</span><b>{r.rec === 'STRONG BUY' || r.rec === 'STRONG SELL' ? `★ ${r.rec} ★` : r.rec}</b></div>
       {row('Mẫu sóng', r.pat)}
       {row('Pha', r.phase || '—', r.phase ? '#00E676' : undefined)}
@@ -40,11 +41,14 @@ export function EwPanel({ r, offsetTop = 0 }: { r: EwResult; offsetTop?: number 
           d.higherHighs && d.higherLows ? '#00E676' : !d.higherHighs && !d.higherLows ? '#FF5252' : '#FFD600')}
       </> : row('Kỹ thuật', ta, taC)}
       {r.invalid && <div className="ew-invalid" title={r.invalid}>⚠ {r.invalid}</div>}
-      {r.sig !== 'HOLD' && r.sig !== '—' && <div className="ew-row ew-sig" style={{ background: sigC + '33' }}><span>Tín hiệu EW</span><b>{r.sig}</b></div>}
-      {o.useLeverage ? <>
-        {row('Entry', f(r.ent))}{row('Stop Loss', f(r.stp), '#FF5252')}
-        {row('Target 1', f(r.tgt1), '#00B0FF')}{row('Target 2', f(r.tgt2), '#00B0FF')}{row('Target 3', f(r.tgt3), '#00B0FF')}
-      </> : r.tgt1 !== null && row('Mục tiêu sóng', f(r.tgt1), '#00B0FF')}
+      {r.sig !== 'HOLD' && r.sig !== '—' && <div className="ew-row ew-sig" style={{ background: sigC + '33' }}><span>Tín hiệu EW</span><b>{SIG_VN[r.sig] || r.sig}</b></div>}
+      {r.sig === 'WAIT' && <div className="ew-note">Giá đã chạy lên trên vùng mua — không mua đuổi, đặt lệnh giới hạn ≤ {f(r.ent)}</div>}
+      {o.useLeverage || o.mode !== 'original' ? (r.stp !== null && <>
+        {row(r.sig === 'WAIT' ? 'Giá đặt mua' : 'Entry', f(r.ent))}{row('Dừng lỗ', f(r.stp), '#FF5252')}
+        {row('Mục tiêu 1', f(r.tgt1), '#00B0FF')}{row('Mục tiêu 2', f(r.tgt2), '#00B0FF')}{row('Mục tiêu 3', f(r.tgt3), '#00B0FF')}
+        {r.rr !== null && row('Lãi/lỗ (R:R) tới MT1', `${r.rr.toFixed(1)} : 1`, r.rr >= 2 ? '#00E676' : r.rr >= 1 ? '#FFD600' : '#FF5252')}
+      </>) : r.tgt1 !== null && row('Mục tiêu sóng', f(r.tgt1), '#00B0FF')}
+      {r.provisional && r.sig !== 'HOLD' && <div className="ew-note">Đáy/đỉnh tạm: xác nhận sớm khi giá đảo chiều ≥ {o.earlyAtr} ATR — có thể thay đổi nếu giá quay lại phá đáy</div>}
       {r.buyBot !== null && r.buyTop !== null && row('Vùng mua', `${f(r.buyBot)} – ${f(r.buyTop)}`, '#00E676')}
       {r.sellBot !== null && r.sellTop !== null && row('Vùng bán', `${f(r.sellBot)} – ${f(r.sellTop)}`, '#00B0FF')}
       {o.useLeverage && row('Rủi ro thực', `${(o.riskPct * o.leverageX).toFixed(1)}%`, o.riskPct * o.leverageX > 10 ? '#FF5252' : '#FF9800')}

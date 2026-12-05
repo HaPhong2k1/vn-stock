@@ -3,6 +3,7 @@ export interface EwOptions {
   showZones: boolean; showTargets: boolean; zoneWidth: number; showFib: boolean;
   showImp: boolean; showZig: boolean; showFlt: boolean; showTri: boolean; showDia: boolean; showCpx: boolean;
   showCorr: boolean; showSig: boolean; showLns: boolean; showPnl: boolean; showTADetail: boolean;
+  mode: 'enhanced' | 'original'; earlyAtr: number; earlyBars: number; zoneAtr: number; stopAtr: number;
 }
 export const EW_DEFAULTS: EwOptions;
 export const EW_COLORS: Record<string, string>;
@@ -21,5 +22,8 @@ export interface EwResult {
   opts: EwOptions; n: number;
   /** Lý do tín hiệu bị huỷ (dừng lỗ sai phía so với giá vào); rỗng nếu hợp lệ */
   invalid: string;
+  /** Tỷ lệ lãi/lỗ (mục tiêu 1 so với dừng lỗ, tính từ giá vào) */
+  rr: number | null;
+  provisional: { b: number; p: number; d: number } | null;
 }
 export function computeEW(bars: Bar[], opts?: Partial<EwOptions>, htf?: { d?: Bar[]; w?: Bar[] }): EwResult;

@@ -16,6 +16,12 @@ export const EW_DEFAULTS = {
   showZones: true, showTargets: true, zoneWidth: 25, showFib: false,
   showImp: true, showZig: true, showFlt: true, showTri: true, showDia: true, showCpx: true,
   showCorr: true, showSig: true, showLns: true, showPnl: true, showTADetail: false,
+  // Sóng thần cải tiến (mặc định). 'original' = giữ nguyên thuật toán Pine gốc (như TradingView)
+  mode: 'enhanced',
+  earlyAtr: 1.0,   // xác nhận đáy/đỉnh tạm khi giá đã đảo chiều ≥ earlyAtr × ATR (không chờ đủ pivotLen nến)
+  earlyBars: 2,    // ...và đáy/đỉnh đó cách nến hiện tại ít nhất earlyBars nến
+  zoneAtr: 1.0,    // độ cao vùng mua tính từ đáy sóng (× ATR)
+  stopAtr: 1.0,    // dừng lỗ = đáy sóng − stopAtr × ATR
 };
 export const EW_COLORS = {
   imp: '#2962FF', zig: '#FF6D00', flt: '#FFD600', tri: '#AA00FF', dia: '#00BFA5', cpx: '#D500F9',
@@ -113,6 +119,24 @@ export function computeEW(bars, opts = {}, htf = {}) {
     if (isPivot(H, c, len, true)) addPivot(H[c], c, 1);
     if (isPivot(L, c, len, false)) addPivot(L[c], c, -1);
     while (pvP.length > 50) { pvP.shift(); pvB.shift(); pvD.shift(); }
+  }
+  // ── (Cải tiến) Đáy/đỉnh tạm: bản gốc chỉ xác nhận điểm xoay sau đủ pivotLen nến (mặc định 8) => tín hiệu trễ ~10 phiên.
+  // Nếu từ điểm xoay cuối, giá đã tạo cực trị mới rồi đảo chiều ≥ earlyAtr × ATR, coi cực trị đó là điểm xoay tạm.
+  out.provisional = null;
+  const enh = o.mode !== 'original';
+  if (enh && pvP.length) {
+    const atrNow = atr(H, L, CL, 14)[n - 1] || CL[n - 1] * 0.02;
+    const lastB = pvB[pvB.length - 1], lastD = pvD[pvD.length - 1];
+    let m = -1;
+    for (let k = lastB + 1; k < n; k++) if (m < 0 || (lastD === 1 ? L[k] < L[m] : H[k] > H[m])) m = k;
+    if (m >= 0 && n - 1 - m >= Math.max(1, o.earlyBars)) {
+      const ext = lastD === 1 ? L[m] : H[m];
+      const rev = lastD === 1 ? CL[n - 1] - ext : ext - CL[n - 1];
+      if (rev >= o.earlyAtr * atrNow && Math.abs(ext - pvP[pvP.length - 1]) >= (pvP[pvP.length - 1] * o.minWavePct) / 100) {
+        addPivot(ext, m, -lastD);
+        out.provisional = { b: m, p: ext, d: -lastD };
+      }
+    }
   }
   out.pivots = pvP.map((p, k) => ({ p, b: pvB[k], d: pvD[k] }));
   const sz = pvP.length;
@@ -429,7 +453,8 @@ export function computeEW(bars, opts = {}, htf = {}) {
       }
     }
   }
-  if (!isNa(waveRange) && waveRange > 0) {
+  let enhPlan = null;
+  if (!enh && !isNa(waveRange) && waveRange > 0) {
     if (expectUp) {
       ent = close; stp = nz(refLow, close) - atrBuf * pmStopMult;
       if (o.useLeverage) {
@@ -451,10 +476,52 @@ export function computeEW(bars, opts = {}, htf = {}) {
       } else { sig = 'TAKE PROFIT'; ent = close; stp = NaN; tgt1 = NaN; sellBot = NaN; sellTop = NaN; }
     }
   }
+  // ── (Cải tiến) Kế hoạch giao dịch NEO VÀO ĐÁY/ĐỈNH SÓNG thay vì giá hiện tại:
+  //  - Vùng mua = đáy sóng → đáy + zoneAtr×ATR; dừng lỗ = đáy − stopAtr×ATR (sát, rõ ràng).
+  //  - Mục tiêu Fibonacci tính từ đáy: sau điều chỉnh (A-B-C, Flat, tam giác, W-X-Y) giá thường hồi 61,8% → 100% → 161,8% biên độ điều chỉnh;
+  //    sau 5 sóng giảm hoàn tất, nhịp hồi A-B-C thường 38,2% → 50% → 61,8%.
+  //  - Giá trong vùng mua => BUY; giá đã chạy lên trên vùng nhưng chưa tới mục tiêu 1 => CHỜ MUA (đặt lệnh giới hạn tại vùng);
+  //    giá đã tới mục tiêu 1 => lỡ nhịp, không mua đuổi.
+  if (enh && (expectUp || expectDown) && bestType > 0) {
+    const span = { 1: 6, 5: 6, 4: 6, 2: 4, 3: 4, 6: 7, 7: 10 }[bestType];
+    const seg = pvP.slice(Math.max(0, sz - span)), segD = pvD.slice(Math.max(0, sz - span)), segB = pvB.slice(Math.max(0, sz - span));
+    const fib = bestType === 1 || bestType === 5 ? [0.382, 0.5, 0.618] : [0.618, 1.0, 1.618];
+    // điểm neo = đáy (đỉnh) gần nhất của mẫu sóng
+    let k = seg.length - 1; while (k >= 0 && segD[k] !== (expectUp ? -1 : 1)) k--;
+    if (k >= 0) {
+      const anchor = seg[k], anchorBar = segB[k];
+      const ext = expectUp ? Math.max(...seg) : Math.min(...seg);
+      const rng = Math.abs(ext - anchor);
+      // giá đã phá đáy/đỉnh neo kể từ khi hình thành => mẫu sóng bị phá
+      let broken = false;
+      for (let t = anchorBar + 1; t < n; t++) if (expectUp ? L[t] < anchor : H[t] > anchor) broken = true;
+      const dir = expectUp ? 1 : -1;
+      const plan = { anchor, anchorBar, rng, dir,
+        stop: anchor - dir * o.stopAtr * atrBuf,
+        zLo: expectUp ? anchor : anchor - o.zoneAtr * atrBuf, zHi: expectUp ? anchor + o.zoneAtr * atrBuf : anchor,
+        t: fib.map((f) => anchor + dir * f * rng) };
+      enhPlan = plan;
+      if (rng <= 0) enhPlan = null;
+      else if (broken) out.invalid = `Mẫu sóng đã bị phá: giá đã ${expectUp ? 'thủng đáy' : 'vượt đỉnh'} ${fmt(anchor)} sau khi hình thành`;
+      else if (expectUp) {
+        if (close - plan.zHi > 0.5 * (plan.t[0] - plan.zHi)) out.invalid = `Lỡ nhịp: giá ${fmt(close)} đã đi quá nửa đường từ vùng mua tới mục tiêu 1 (${fmt(plan.t[0])}) — không mua đuổi, chờ mẫu sóng mới`;
+        else {
+          sig = close <= plan.zHi ? (o.useLeverage ? 'BUY (Long)' : 'BUY') : 'WAIT';
+          ent = sig === 'WAIT' ? plan.zHi : close; stp = plan.stop; [tgt1, tgt2, tgt3] = plan.t;
+          buyBot = plan.zLo; buyTop = plan.zHi; sellBot = plan.t[0]; sellTop = plan.t[1];
+        }
+      } else if (o.useLeverage) {
+        if (plan.zLo - close > 0.5 * (plan.zLo - plan.t[0])) out.invalid = `Lỡ nhịp: giá ${fmt(close)} đã đi quá nửa đường từ vùng short tới mục tiêu 1 (${fmt(plan.t[0])})`;
+        else if (close >= plan.zLo) { sig = 'SELL (Short)'; ent = close; stp = plan.stop; [tgt1, tgt2, tgt3] = plan.t; }
+        else { sig = 'WAIT_SHORT'; ent = plan.zLo; stp = plan.stop; [tgt1, tgt2, tgt3] = plan.t; }
+      } else { sig = 'TAKE PROFIT'; ent = close; }
+      if (out.invalid) { enhPlan = null; expectUp = false; expectDown = false; }
+    }
+  }
   // ── Kiểm tra tính hợp lệ (bổ sung so với bản gốc Pine): lệnh MUA phải có dừng lỗ DƯỚI giá vào, lệnh BÁN/SHORT phải có dừng lỗ TRÊN giá vào.
   // Bản gốc lấy điểm xoay cuối làm mốc dừng lỗ; khi điểm đó là một ĐỈNH (VD mẫu W-X-Y-X-Z kết thúc ở đỉnh Z) hoặc giá đã thủng đáy mẫu sóng,
   // dừng lỗ nằm trên giá mua và mục tiêu nằm dưới dừng lỗ => tín hiệu vô nghĩa. Khi đó huỷ tín hiệu (không vẽ vùng, không cộng điểm khuyến nghị).
-  out.invalid = '';
+  if (!enh) out.invalid = '';
   if ((sig === 'BUY' || sig === 'BUY (Long)') && !(stp < close)) {
     out.invalid = `Huỷ tín hiệu MUA: mức dừng lỗ ${fmt(stp)} không nằm dưới giá ${fmt(close)} (giá đã thủng đáy mẫu sóng, hoặc mẫu kết thúc ở đỉnh)`;
   } else if (sig === 'SELL (Short)' && !(stp > close)) {
@@ -507,7 +574,7 @@ export function computeEW(bars, opts = {}, htf = {}) {
 
   // ── Vùng mua/bán + mục tiêu
   const zw = Math.round(o.zoneWidth);
-  if (o.showSig && sig !== 'HOLD') {
+  if (!enh && o.showSig && sig !== 'HOLD') {
     const buyAnchor = corrEndBar !== null ? corrEndBar : i, buyZoneEnd = buyAnchor + zw;
     if ((sig === 'BUY' || sig === 'BUY (Long)' || sig === 'ACCUMULATE') && !isNa(stp)) {
       const zoneTop = nz(ent, close) + atrBuf * 0.3, zoneBot = nz(stp, close - atrBuf);
@@ -549,6 +616,32 @@ export function computeEW(bars, opts = {}, htf = {}) {
       out.labels.push({ x: i + zw + 2, y: ent, text: `Entry  ${fmt(ent)}`, color: C.white, style: 'none', size: 'small', align: 'left', entry: true });
     }
   }
+  if (enh && o.showSig && enhPlan && sig !== 'HOLD' && sig !== 'ACCUMULATE') {
+    const P = enhPlan, x0 = P.anchorBar, x1 = i + zw, up = P.dir === 1;
+    const wait = sig === 'WAIT' || sig === 'WAIT_SHORT';
+    const target = (lvl, name, clr, style = 'dashed') => {
+      ln(x0, lvl, x1, lvl, clr, { style, width: 2 });
+      out.labels.push({ x: x1 + 2, y: lvl, text: `${name}  ${fmt(lvl)}`, color: clr, style: 'none', size: 'small', align: 'left' });
+    };
+    if (sig !== 'TAKE PROFIT') {
+      if (o.showZones) {
+        const zc = up ? C.buy : C.sel;
+        out.boxes.push({ x1: x0, x2: x1, top: P.zHi, bot: P.zLo, color: zc, bgT: 86, borderT: 40, dash: true, text: up ? 'VÙNG MUA' : 'VÙNG SHORT', textT: 15 });
+        if (up) out.boxes.push({ x1: x0, x2: x1, top: P.t[1], bot: P.t[0], color: C.tp, bgT: 90, borderT: 50, dash: false, text: 'VÙNG CHỐT LỜI', textT: 15 });
+      }
+      if (o.showTargets) P.t.forEach((v, k) => target(v, `T${k + 1}`, up ? C.buy : C.sel));
+      target(P.stop, 'STOP', up ? C.sel : C.buy);
+      if (wait) {
+        ln(i - 3, ent, x1, ent, C.white, { width: 1, entry: true, style: 'dotted' });
+        out.labels.push({ x: x1 + 2, y: ent, text: `Đặt mua ≤ ${fmt(ent)}`, color: C.white, style: 'none', size: 'small', align: 'left', entry: true });
+      }
+    }
+    const txt = sig === 'WAIT' ? 'CHỜ MUA' : sig === 'WAIT_SHORT' ? 'CHỜ SHORT' : sig === 'TAKE PROFIT' ? 'TAKE PROFIT' : sig === 'SELL (Short)' ? 'SHORT' : 'BUY';
+    const bg = sig === 'TAKE PROFIT' ? C.tp : up ? (wait ? '#00897B' : C.buy) : C.sel;
+    out.labels.push({ x: P.anchorBar, y: P.anchor, text: txt, color: C.white, bg, bgT: 0, style: up ? 'up' : 'down', size: 'normal' });
+    if (out.provisional && out.provisional.b === P.anchorBar)
+      out.labels.push({ x: P.anchorBar, y: P.anchor, text: up ? 'đáy tạm' : 'đỉnh tạm', color: '#9598a1', style: up ? 'down' : 'up', bg: '#000000', bgT: 100, size: 'tiny' });
+  }
   if (o.showFib && bestType > 0 && !isNa(refHigh) && !isNa(refLow)) {
     const rng = refHigh - refLow;
     if (rng > 0) for (const [r, nm] of [[0.236, '23.6%'], [0.382, '38.2%'], [0.5, '50.0%'], [0.618, '61.8%'], [0.786, '78.6%']]) {
@@ -558,7 +651,8 @@ export function computeEW(bars, opts = {}, htf = {}) {
     }
   }
   const nn = (x) => (isNa(x) ? null : x);
-  Object.assign(out, { sig, rec, score, ent: nn(ent), stp: nn(stp), tgt1: nn(tgt1), tgt2: nn(tgt2), tgt3: nn(tgt3),
+  const rr = !isNa(ent) && !isNa(stp) && !isNa(tgt1) && Math.abs(ent - stp) > 0 ? Math.abs(tgt1 - ent) / Math.abs(ent - stp) : null;
+  Object.assign(out, { rr, sig, rec, score, ent: nn(ent), stp: nn(stp), tgt1: nn(tgt1), tgt2: nn(tgt2), tgt3: nn(tgt3),
     buyBot: nn(buyBot), buyTop: nn(buyTop), sellBot: nn(sellBot), sellTop: nn(sellTop) });
   return out;
 }

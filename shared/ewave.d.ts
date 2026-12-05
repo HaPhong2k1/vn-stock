@@ -19,5 +19,7 @@ export interface EwResult {
   tf: { align: number; wBias: number; dBias: number; cBias: number; wRsi: number; dRsi: number } | null;
   depth: { volRatio: number; bbPos: string; squeeze: boolean; aboveMid: boolean; higherHighs: boolean; higherLows: boolean } | null;
   opts: EwOptions; n: number;
+  /** Lý do tín hiệu bị huỷ (dừng lỗ sai phía so với giá vào); rỗng nếu hợp lệ */
+  invalid: string;
 }
 export function computeEW(bars: Bar[], opts?: Partial<EwOptions>, htf?: { d?: Bar[]; w?: Bar[] }): EwResult;

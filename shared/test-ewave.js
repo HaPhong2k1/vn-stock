@@ -38,3 +38,19 @@ test('zigzag A-B-C giảm => BUY với vùng mua / vùng bán', () => {
   assert.ok(r.buyBot < r.buyTop && r.sellBot < r.sellTop && r.sellBot > r.buyTop);
   assert.ok(r.boxes.some((b) => b.text === 'BUY ZONE') && r.boxes.some((b) => b.text === 'SELL ZONE'));
 });
+
+test('huỷ tín hiệu MUA khi giá đã thủng mức dừng lỗ (dừng lỗ ≥ giá vào)', () => {
+  // sóng đẩy GIẢM 5 sóng => kỳ vọng hồi => BUY; sau đó giá rơi sâu dưới đáy sóng 5 (chưa đủ 8 nến để xác nhận đáy mới)
+  const base = build([30, 41, 31, 36, 14, 20, 10], 15, [10.2, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11, 11.1, 11.2]);
+  const ok = computeEW(base);
+  assert.equal(ok.sig, 'BUY'); assert.ok(ok.stp < base[base.length - 1].close); assert.equal(ok.invalid, '');
+  const broken = build([30, 41, 31, 36, 14, 20, 10], 15, [10.2, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11, 9.3, 9.0]);
+  for (const lev of [false, true]) {
+    const r = computeEW(broken, { useLeverage: lev });
+    assert.notEqual(r.sig, 'BUY'); assert.notEqual(r.sig, 'BUY (Long)');
+    assert.match(r.invalid, /Huỷ tín hiệu MUA/);
+    assert.ok(!r.boxes.some((b) => b.text === 'BUY ZONE'));
+    // nếu còn tín hiệu khác (VD ACCUMULATE ở chế độ cơ sở) thì dừng lỗ phải nằm DƯỚI giá
+    if (r.stp !== null) assert.ok(r.stp < 9.0);
+  }
+});

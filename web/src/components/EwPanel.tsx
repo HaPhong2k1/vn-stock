@@ -39,6 +39,7 @@ export function EwPanel({ r, offsetTop = 0 }: { r: EwResult; offsetTop?: number 
         {row('Cấu trúc', d.higherHighs && d.higherLows ? 'HH + HL ↑' : !d.higherHighs && !d.higherLows ? 'LH + LL ↓' : d.higherHighs ? 'HH + LL' : 'LH + HL',
           d.higherHighs && d.higherLows ? '#00E676' : !d.higherHighs && !d.higherLows ? '#FF5252' : '#FFD600')}
       </> : row('Kỹ thuật', ta, taC)}
+      {r.invalid && <div className="ew-invalid" title={r.invalid}>⚠ {r.invalid}</div>}
       {r.sig !== 'HOLD' && r.sig !== '—' && <div className="ew-row ew-sig" style={{ background: sigC + '33' }}><span>Tín hiệu EW</span><b>{r.sig}</b></div>}
       {o.useLeverage ? <>
         {row('Entry', f(r.ent))}{row('Stop Loss', f(r.stp), '#FF5252')}

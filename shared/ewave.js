@@ -59,7 +59,7 @@ export function computeEW(bars, opts = {}, htf = {}) {
   const H = bars.map((b) => b.high), L = bars.map((b) => b.low), CL = bars.map((b) => b.close), VO = bars.map((b) => b.volume || 0);
   const out = { pat: 'Scanning...', dir: '—', conf: 0, sub: '', phase: 0, type: 0, sig: '—', rec: 'HOLD', score: 0,
     ent: null, stp: null, tgt1: null, tgt2: null, tgt3: null, buyBot: null, buyTop: null, sellBot: null, sellTop: null,
-    labels: [], lines: [], boxes: [], pivots: [], ta: null, tf: null, depth: null, opts: o, n };
+    labels: [], lines: [], boxes: [], pivots: [], ta: null, tf: null, depth: null, opts: o, n, invalid: '' };
   if (n < 3) return out;
   const i = n - 1; // bar_index cuối
 
@@ -450,6 +450,19 @@ export function computeEW(bars, opts = {}, htf = {}) {
         tgt1 = close - waveRange * 0.382; tgt2 = close - waveRange * 0.5; tgt3 = close - waveRange * 0.618;
       } else { sig = 'TAKE PROFIT'; ent = close; stp = NaN; tgt1 = NaN; sellBot = NaN; sellTop = NaN; }
     }
+  }
+  // ── Kiểm tra tính hợp lệ (bổ sung so với bản gốc Pine): lệnh MUA phải có dừng lỗ DƯỚI giá vào, lệnh BÁN/SHORT phải có dừng lỗ TRÊN giá vào.
+  // Bản gốc lấy điểm xoay cuối làm mốc dừng lỗ; khi điểm đó là một ĐỈNH (VD mẫu W-X-Y-X-Z kết thúc ở đỉnh Z) hoặc giá đã thủng đáy mẫu sóng,
+  // dừng lỗ nằm trên giá mua và mục tiêu nằm dưới dừng lỗ => tín hiệu vô nghĩa. Khi đó huỷ tín hiệu (không vẽ vùng, không cộng điểm khuyến nghị).
+  out.invalid = '';
+  if ((sig === 'BUY' || sig === 'BUY (Long)') && !(stp < close)) {
+    out.invalid = `Huỷ tín hiệu MUA: mức dừng lỗ ${fmt(stp)} không nằm dưới giá ${fmt(close)} (giá đã thủng đáy mẫu sóng, hoặc mẫu kết thúc ở đỉnh)`;
+  } else if (sig === 'SELL (Short)' && !(stp > close)) {
+    out.invalid = `Huỷ tín hiệu SHORT: mức dừng lỗ ${fmt(stp)} không nằm trên giá ${fmt(close)} (giá đã vượt đỉnh mẫu sóng)`;
+  }
+  if (out.invalid) {
+    sig = 'HOLD'; expectUp = false; expectDown = false;
+    ent = NaN; stp = NaN; tgt1 = NaN; tgt2 = NaN; tgt3 = NaN; sellBot = NaN; sellTop = NaN;
   }
   // Điểm tích luỹ cho nhà đầu tư khi thị trường giảm (chỉ chế độ SPOT)
   if (!o.useLeverage && (sig === 'HOLD' || sig === 'TAKE PROFIT')) {

@@ -14,6 +14,7 @@ import { TradeView } from './components/Trade';
 import { Account } from './components/Account';
 import { useWatchlists, WatchMenus, AddToList } from './components/Watchlists';
 import type { User } from './lib/api';
+import { startNotices, useNotices } from './lib/notices';
 
 // Menu dọc bên trái
 const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
@@ -31,6 +32,8 @@ const LABEL: Record<string, string> = { PS: 'Phái sinh', WATCH: '★ Danh mục
 
 export default function App({ user, onLogout, onUser }: { user: User; onLogout: () => void; onUser: (u: User) => void }) {
   const f = useGlobal();
+  useEffect(() => startNotices(user.username), [user.username]);
+  const notices = useNotices();
   const [tab, setTab] = useState<string>(() => { try { return localStorage.getItem('tab') || 'VN30'; } catch { return 'VN30'; } });
   // Watchlist (nhiều danh mục, lưu theo tài khoản) + nhóm ngành
   const wl = useWatchlists();
@@ -90,7 +93,8 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       <div className="layout">
         <aside className={`sidebar${navMini ? ' mini' : ''}`}>
           {NAV.filter((n) => !n.admin || user.role === 'admin').map((n) => (
-            <button key={n.k} className={view === n.k ? 'on' : ''} onClick={() => setView(n.k)} title={n.label}><i>{n.icon}</i><span>{n.label}</span></button>
+            <button key={n.k} className={view === n.k ? 'on' : ''} onClick={() => setView(n.k)} title={n.k === 'alerts' && notices.unread ? `${n.label} · ${notices.unread} thông báo mới` : n.label}>
+              <i>{n.icon}{n.k === 'alerts' && notices.unread > 0 && <b className="nb-badge">{notices.unread > 99 ? '99+' : notices.unread}</b>}</i><span>{n.label}</span></button>
           ))}
           <div className="sb-foot">
             <button onClick={() => setView('account')} title="Tài khoản" className="sb-user"><i>{(user.name || user.username).slice(0, 1).toUpperCase()}</i>
@@ -115,7 +119,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         {view === 'screener' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
         {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} isAdmin={user.role === 'admin'} />}
         {view === 'admin' && user.role === 'admin' && <Admin me={user} />}
-        {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} />}
+        {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} onGo={setView} />}
         {view === 'account' && <Account user={user} onUser={onUser} onLogout={onLogout} />}
         {pick && <StockDetail key={pick} sym={pick} wide={wide} onWide={() => setWide((w) => !w)} full={full} onFull={() => setFull((v) => !v)} onClose={() => { setPick(null); setFull(false); }} onPick={setPick} watch={watch} />}
       </main>

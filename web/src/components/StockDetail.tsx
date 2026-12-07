@@ -228,6 +228,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const [tmS, setTmS] = useState(() => ({ ...TM_DEFAULTS, enabled: false, days: 120, ...load('tm', {}) }));
   useEffect(() => saveLS('tm', tmS), [tmS]);
   const [tmOpen, setTmOpen] = useState(false);
+  const [indPop, setIndPop] = useState(false); // màn Giao dịch: chỉ báo gộp vào droplist
   const [tmRes, setTmRes] = useState<TrendRes | null>(null);
   const tmRef = useRef<TrendRes | null>(null);
   tmRef.current = tmS.enabled && res === '5' ? tmRes : null;
@@ -906,6 +907,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   };
 
   const pc = (p: any) => (st ? priceClass(p, st) : '');
+  const activeInd = MAS.filter((m) => ov[m.k]).length + (ov.bb ? 1 : 0) + (ov.signals ? 1 : 0) + inds.length + [smcS.enabled, ewS.enabled, tmS.enabled && st?.ex === 'PS', fpS.enabled, ema.enabled].filter(Boolean).length;
   const f2 = (v?: number | null) => (v === null || v === undefined ? '—' : v.toFixed(2));
   return (
     <div className={`detail${full ? ' full' : ''}${embed ? ' embed' : ''}`}>
@@ -913,6 +915,13 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         <div>
           <button className="sym-btn" onClick={() => setSearch('')} title="Tìm mã khác (hoặc gõ chữ bất kỳ)">🔍 <b className="d-sym">{sym}</b></button> <span className="muted">{st?.ex === 'PS' ? `Phái sinh · HĐ ${st.code} · đáo hạn ${st.mat?.split('-').reverse().join('/')}` : isIndex ? 'Chỉ số' : st?.ex}</span>
           {st && <span className={`d-price ${pc(st.last)}`}>{isIndex ? st.last.toFixed(2) : fmtPrice(st.last || st.ref)} <small>{st.chg > 0 ? '+' : ''}{st.chg?.toFixed(2)} ({st.chgPc?.toFixed(2)}%)</small></span>}
+          {embed && <>
+            <select className="expand res-sel" value={res} onChange={(e) => setRes(e.target.value)} title="Khung thời gian">
+              {RES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <button className={`expand ind-btn${indPop ? ' on' : ''}`} onClick={() => setIndPop((v) => !v)} title="Bật/tắt đường MA, Bollinger, SMC, Sóng thần, Footprint…">
+              Chỉ báo{activeInd ? <b className="ind-n">{activeInd}</b> : null} ▾</button>
+          </>}
         </div>
         <div>
           <select className="expand" value={chartType} onChange={(e) => setChartType(e.target.value as ChartType)} title="Kiểu biểu đồ">
@@ -928,10 +937,11 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           {!embed && <button className="close" onClick={onClose}>✕</button>}
         </div>
       </div>
-      <div className="res-tabs">
+      {!embed && <div className="res-tabs">
         {RES.map(([k, label]) => <button key={k} className={res === k ? 'on' : ''} onClick={() => setRes(k)}>{label}</button>)}
-      </div>
-      <div className="res-tabs ind">
+      </div>}
+      {embed && indPop && <div className="ind-pop-bg" onClick={() => setIndPop(false)} />}
+      {(!embed || indPop) && <div className={`res-tabs ind${embed ? ' ind-pop' : ''}`}>
         {MAS.map((m) => (
           <button key={m.k} className={ov[m.k] ? 'on' : ''} onClick={() => setOv({ ...ov, [m.k]: !ov[m.k] })}
             title={legend[m.k] === null ? `Chưa đủ ${m.n} nến ở khung này` : `Trung bình ${m.n} phiên`}>
@@ -959,7 +969,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button>
         <button className={ema.enabled ? 'on' : ''} onClick={() => setEma({ ...ema, enabled: !ema.enabled })}><i style={{ background: '#00BCD4' }} />EMA {bt.fast}/{bt.slow} BUY/SELL</button>
         {ema.enabled && !compact && <button className={ema.showBt ? 'on' : ''} onClick={() => setEma({ ...ema, showBt: !ema.showBt })}>📈 Backtest</button>}
-      </div>
+      </div>}
       {fpOpen && (
         <div className="smc-panel">
           <div className="smc-grid">

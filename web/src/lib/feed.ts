@@ -28,6 +28,8 @@ class Feed {
   private sigListeners = new Set<(s: Signal) => void>();
   private alertListeners = new Set<(e: AlertEvent) => void>();
   private paperListeners = new Set<(e: any) => void>();
+  private noticeListeners = new Set<() => void>();
+  onNotice(l: () => void) { this.noticeListeners.add(l); return () => { this.noticeListeners.delete(l); }; }
   onPaper(l: (e: any) => void) { this.paperListeners.add(l); return () => { this.paperListeners.delete(l); }; }
 
   onSignal(l: (s: Signal) => void) { this.sigListeners.add(l); return () => { this.sigListeners.delete(l); }; }
@@ -96,8 +98,11 @@ class Feed {
         this.sigListeners.forEach((l) => l(m.d)); break;
       case 'alert':
         this.alertListeners.forEach((l) => l(m.d)); break;
+      case 'notice':
+        this.noticeListeners.forEach((l) => l()); break;
       case 'paper': { // lệnh giả lập vừa khớp
         this.paperListeners.forEach((l) => l(m.d));
+        if (m.d?.type === 'reset') this.noticeListeners.forEach((l) => l());
         const t = m.d?.trade;
         if (t) this.alertListeners.forEach((l) => l({ id: t.id, msg: `✅ Khớp lệnh ${t.side === 'B' ? 'MUA' : 'BÁN'} ${t.qty.toLocaleString('vi-VN')} ${t.sym} giá ${t.price} (giao dịch giả lập)` } as any));
         break;

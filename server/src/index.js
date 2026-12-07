@@ -95,6 +95,7 @@ app.post('/api/auth/register', asyncH(async (req) => {
   if (name.length < 2) throw Object.assign(new Error('Vui lòng nhập Họ tên'), { status: 400 });
   if (req.body?.password2 !== undefined && req.body.password2 !== req.body.password) throw Object.assign(new Error('Mật khẩu nhập lại không khớp'), { status: 400 });
   const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name, note: req.body?.note, phone: req.body?.phone, requirePhone: true, active: auth.autoApprove });
+  if (!u.active) noticeAdmins();
   return { ok: true, pending: !u.active };
 }));
 
@@ -127,6 +128,25 @@ app.post('/api/auth/password', asyncH(async (req) => {
 // Sửa thông tin tài khoản của chính mình
 app.patch('/api/auth/me', asyncH(async (req) => auth.publicUser(await auth.updateUser(req.user.username, { name: req.body?.name, ...(req.body?.phone !== undefined ? { phone: req.body.phone } : {}) }))));
 // Watchlist (danh mục theo dõi) — lưu theo tài khoản
+// Thông báo của tài khoản (chuông ở menu): kết quả yêu cầu cấp lại vốn; quản trị viên: yêu cầu chờ duyệt, đăng ký mới
+app.get('/api/me/notices', asyncH(async (req) => {
+  const me = req.user, out = [];
+  const rr = paper.accounts.get(me.username)?.resetReq;
+  if (rr && rr.status !== 'PENDING' && rr.doneAt && Date.now() - rr.doneAt < 7 * 86400e3) {
+    const ok = rr.status === 'APPROVED';
+    out.push({ id: `reset:${rr.doneAt}`, at: rr.doneAt, kind: ok ? 'ok' : 'bad', view: 'trade',
+      title: ok ? 'Yêu cầu cấp lại vốn đã được duyệt' : 'Yêu cầu cấp lại vốn bị từ chối',
+      body: ok ? `Tài khoản giả lập đã được làm lại với vốn ${Math.round(rr.capital).toLocaleString('vi-VN')}đ` : 'Quản trị viên đã từ chối yêu cầu. Bạn có thể gửi lại yêu cầu khác.' });
+  }
+  if (me.role === 'admin') {
+    for (const r of paper.resetRequests().filter((x) => x.status === 'PENDING'))
+      out.push({ id: `rreq:${r.user}:${r.at}`, at: r.at, kind: 'info', view: 'admin', title: `${r.user} xin cấp lại vốn ${Math.round(r.capital).toLocaleString('vi-VN')}đ`, body: r.note || 'Chờ bạn duyệt ở màn Quản trị' });
+    for (const u of auth.users.values()) if (!u.active && !u.lastLogin)
+      out.push({ id: `reg:${u.username}:${u.createdAt}`, at: u.createdAt, kind: 'info', view: 'admin', title: `Đăng ký mới: ${u.username}${u.name ? ` (${u.name})` : ''}`, body: 'Chờ bạn duyệt ở màn Quản trị' });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}));
+const noticeAdmins = () => { for (const u of auth.users.values()) if (u.role === 'admin') hub.sendTo('u:' + u.username, { type: 'notice' }); };
 app.get('/api/me/watchlists', asyncH(async (req) => auth.getWatchlists(req.user.username)));
 app.put('/api/me/watchlists', asyncH(async (req) => auth.setWatchlists(req.user.username, req.body?.lists)));
 app.get('/api/sectors', asyncH(async () => SECTORS.map((g) => ({ ...g, syms: g.syms.filter((x) => store.stocks.has(x)) }))));
@@ -143,8 +163,11 @@ app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username)));
 app.post('/api/paper/orders', asyncH(async (req) => { const o = paper.place(req.user.username, req.body || {}); return { order: o, account: paper.view(req.user.username) }; }));
 app.delete('/api/paper/orders/:id', asyncH(async (req) => { paper.cancel(req.user.username, req.params.id); return paper.view(req.user.username); }));
 // Làm lại tài khoản: quản trị viên làm ngay; người dùng gửi yêu cầu chờ quản trị viên duyệt
-app.post('/api/paper/reset', asyncH(async (req) => (req.user.role === 'admin' ? paper.reset(req.user.username, req.body?.capital) : paper.requestReset(req.user.username, req.body?.capital, req.body?.note))));
-app.delete('/api/paper/reset', asyncH(async (req) => paper.cancelResetRequest(req.user.username)));
+app.post('/api/paper/reset', asyncH(async (req) => {
+  if (req.user.role === 'admin') return paper.reset(req.user.username, req.body?.capital);
+  const r = paper.requestReset(req.user.username, req.body?.capital, req.body?.note); noticeAdmins(); return r;
+}));
+app.delete('/api/paper/reset', asyncH(async (req) => { const r = paper.cancelResetRequest(req.user.username); noticeAdmins(); return r; }));
 app.get('/api/paper/leaderboard', asyncH(async () => paper.leaderboard()));
 
 // ---- Quản trị
@@ -176,7 +199,7 @@ app.post('/api/admin/users/:u/logout', asyncH(async (req) => {
   adminOnly(req); await auth.logoutUser(req.params.u); hub.kick((ws) => ws.user === req.params.u); return { ok: true };
 }));
 app.get('/api/admin/paper-resets', asyncH(async (req) => { adminOnly(req); return paper.resetRequests().map((r) => ({ ...r, name: auth.users.get(r.user)?.name || '' })); }));
-app.post('/api/admin/paper-resets/:u', asyncH(async (req) => { adminOnly(req); return paper.resolveReset(req.params.u, !!req.body?.approve, req.user.username); }));
+app.post('/api/admin/paper-resets/:u', asyncH(async (req) => { adminOnly(req); const r = await paper.resolveReset(req.params.u, !!req.body?.approve, req.user.username); noticeAdmins(); return r; }));
 app.get('/api/admin/stats', asyncH(async (req) => {
   adminOnly(req);
   const conns = hub.online(), m = process.memoryUsage();

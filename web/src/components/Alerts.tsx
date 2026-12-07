@@ -1,13 +1,33 @@
 import { useEffect, useState } from 'react';
 import { api, ALERT_LABELS, SIGNAL_LABELS, type Alert, type AlertEvent, type Signal } from '../lib/api';
 import { feed } from '../lib/feed';
+import { useNotices, markRead, isRead, clearLocal } from '../lib/notices';
 
 const time = (t: number) => new Date(t).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 const dt = (t: number) => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 
-interface Props { initialSym?: string; onPick: (s: string) => void }
+interface Props { initialSym?: string; onPick: (s: string) => void; onGo?: (view: string) => void }
 
-export function Alerts({ initialSym, onPick }: Props) {
+/** Danh sách thông báo; mở trang => đánh dấu đã đọc sau 1,5 giây (vẫn tô sáng những cái mới trong lần xem này) */
+function NoticeList({ onGo }: { onGo?: (v: string) => void }) {
+  const { list, unread } = useNotices();
+  const [fresh] = useState(() => new Set(list.filter((n) => !isRead(n.id)).map((n) => n.id)));
+  useEffect(() => { if (!unread) return; const t = setTimeout(() => markRead(), 1500); return () => clearTimeout(t); }, [unread]);
+  const ic = { ok: '✅', bad: '❌', info: '📌', alert: '🔔' } as const;
+  return (
+    <section className="card notices">
+      <h3>🔔 Thông báo {list.length > 0 && <button className="link" onClick={clearLocal} title="Xoá các thông báo cảnh báo giá / khớp lệnh">Xoá</button>}</h3>
+      {list.length === 0 ? <div className="muted">Chưa có thông báo.</div> : (
+        <ul>{list.slice(0, 30).map((n) => (
+          <li key={n.id} className={`${n.kind}${fresh.has(n.id) || !isRead(n.id) ? ' new' : ''}${n.view && onGo ? ' go' : ''}`} onClick={() => n.view && onGo?.(n.view)}>
+            <span className="ni">{ic[n.kind]}</span><div><b>{n.title}</b>{n.body && <div className="muted">{n.body}</div>}</div><time className="muted">{dt(n.at)}</time>
+          </li>))}</ul>
+      )}
+    </section>
+  );
+}
+
+export function Alerts({ initialSym, onPick, onGo }: Props) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [hist, setHist] = useState<AlertEvent[]>([]);
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -43,6 +63,7 @@ export function Alerts({ initialSym, onPick }: Props) {
 
   return (
     <div className="page alerts">
+      <NoticeList onGo={onGo} />
       <section className="card">
         <h3>Tạo cảnh báo</h3>
         <form onSubmit={submit} className="aform">

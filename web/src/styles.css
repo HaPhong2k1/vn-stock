@@ -483,7 +483,18 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .ts-grid span { font-size: 11px; color: var(--muted); }
 .ts-grid b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .ts-grid small { font-size: 12px; }
-.trade-main { display: grid; grid-template-columns: 340px 1fr; gap: 10px; min-height: 0; align-items: start; }
+.trade-main { display: grid; grid-template-columns: var(--tkw, 340px) 1fr; gap: 10px; min-height: 0; align-items: start; }
+.trade-main.tk-hide { grid-template-columns: 26px 1fr; }
+.tk-wrap { position: relative; min-width: 0; }
+.tk-hide-btn { position: absolute; top: 6px; right: 6px; z-index: 2; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--muted); cursor: pointer; }
+.tk-hide-btn:hover { color: var(--text); background: var(--head); }
+.tk-wrap .ticket > :first-child { margin-right: 26px; }
+.tk-resize { position: absolute; top: 0; bottom: 0; right: -7px; width: 6px; cursor: col-resize; border-radius: 3px; }
+.tk-resize:hover { background: color-mix(in srgb, var(--floor) 40%, transparent); }
+.tk-show { align-self: stretch; min-height: 200px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--muted); cursor: pointer; font-weight: 700; }
+.tk-show:hover { color: var(--text); background: var(--head); }
+.tk-show span { writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: .5px; }
 @media (max-width: 1000px) { .trade-main { grid-template-columns: 1fr; } }
 .ticket { padding: 10px; display: flex; flex-direction: column; gap: 8px; font-variant-numeric: tabular-nums; }
 .tk-market, .tk-side, .tk-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
@@ -626,3 +637,26 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .wl-add input { padding: 5px 8px; border: 1px dashed var(--floor); border-radius: 4px; background: var(--bg); color: var(--text); width: 250px; text-transform: uppercase; }
 .req { color: var(--down); }
 .login-card input.bad { border-color: var(--down); }
+/* thông báo: badge trên chuông + danh sách */
+.sidebar button i { position: relative; }
+.nb-badge { position: absolute; top: -7px; right: -9px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #f6465d; color: #fff;
+  font: 700 10px/16px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px var(--panel); }
+.notices h3 { display: flex; align-items: center; gap: 10px; }
+.notices ul { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+.notices li { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: start; padding: 7px 8px; border-top: 1px solid var(--line); border-radius: 4px; }
+.notices li.new { background: color-mix(in srgb, var(--floor) 10%, transparent); }
+.notices li.go { cursor: pointer; } .notices li.go:hover { background: var(--head); }
+.notices li time { font-size: 11px; white-space: nowrap; }
+/* banner kết quả yêu cầu cấp lại vốn: có nút ✕, tự ẩn */
+.ts-req .x { margin-left: 8px; border: 0; background: none; color: inherit; opacity: .7; cursor: pointer; padding: 0 2px; font-size: 12px; }
+.ts-req .x:hover { opacity: 1; }
+.ts-req.fade { animation: tsfade 30s linear forwards; }
+@keyframes tsfade { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
+/* biểu đồ trong màn Giao dịch: khung thời gian + chỉ báo gộp vào droplist trên cùng dòng mã */
+.detail.embed { position: relative; }
+.detail.embed .detail-head > div:first-child { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.detail.embed .res-sel { min-width: 92px; }
+.ind-btn .ind-n { display: inline-block; min-width: 16px; margin-left: 5px; padding: 0 4px; border-radius: 8px; background: var(--floor); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
+.ind-pop-bg { position: absolute; inset: 0; z-index: 39; }
+.res-tabs.ind.ind-pop { position: absolute; z-index: 40; top: 44px; left: 8px; right: 8px; max-width: 760px; flex-wrap: wrap; padding: 8px; gap: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }

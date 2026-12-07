@@ -6,6 +6,7 @@ import { useStock } from '../lib/hooks';
 import { fmtPrice, priceClass } from '../lib/format';
 import { loadSymbols } from './SymbolSearch';
 import { StockDetail } from './StockDetail';
+import { isRead, markRead } from '../lib/notices';
 
 // ---------- kiểu dữ liệu từ /api/paper
 interface Order { id: string; at: number; market: 'stock' | 'ps'; sym: string; side: 'B' | 'S'; type: string; price: number; qty: number; filled: number; avgFill: number; status: string; note: string;
@@ -61,6 +62,10 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
   // chiều cao vùng bảng/biểu đồ: kéo thanh dưới đáy để chỉnh, lưu lại cho lần sau
   const [bookH, setBookH] = useState(() => Number(localStorage.getItem('tradeBookH')) || DEF_H);
   useEffect(() => { try { localStorage.setItem('tradeBookH', String(bookH)); } catch { /* */ } }, [bookH]);
+  // khung đặt lệnh: kéo giãn bề rộng hoặc ẩn hẳn để biểu đồ/bảng rộng hơn
+  const [tkW, setTkW] = useState(() => Number(localStorage.getItem('tradeTkW')) || 340);
+  const [tkHide, setTkHide] = useState(() => localStorage.getItem('tradeTkHide') === '1');
+  useEffect(() => { try { localStorage.setItem('tradeTkW', String(tkW)); localStorage.setItem('tradeTkHide', tkHide ? '1' : '0'); } catch { /* */ } }, [tkW, tkHide]);
   const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: string }>) => void } | null>(null);
 
   const load = () => api<Account>('/paper').then((a) => { setAcc(a); setErr(''); }).catch((e) => setErr(e.message));
@@ -72,7 +77,7 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
   useEffect(() => () => onSubs([]), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (s: string, m: 'stock' | 'ps', fill?: Parameters<NonNullable<typeof ticket.current>['fill']>[0]) => {
-    setMarket(m); setSym(s); if (fill) setTimeout(() => ticket.current?.fill(fill), 0);
+    setMarket(m); setSym(s); if (fill) { setTkHide(false); setTimeout(() => ticket.current?.fill(fill), 0); }
   };
   if (!acc) return <div className="trade"><div className="muted" style={{ padding: 20 }}>{err || 'Đang tải tài khoản giả lập…'}</div></div>;
   const pending = acc.orders.filter((o) => o.status === 'PENDING' || o.status === 'WAITING').length;
@@ -87,8 +92,21 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
           setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap, note } }));
         } catch (e: any) { alert(e.message); }
       }} onCancelReset={async () => setAcc(await api('/paper/reset', { method: 'DELETE' }))} />
-      <div className="trade-main">
-        <OrderTicket ref_={ticket} acc={acc} market={market} setMarket={setMarket} sym={sym} setSym={setSym} onDone={(a) => setAcc(a)} onOpenChart={onOpenChart} />
+      <div className={`trade-main${tkHide ? ' tk-hide' : ''}`} style={{ '--tkw': `${tkW}px` } as React.CSSProperties}>
+        {tkHide
+          ? <button className="tk-show" onClick={() => setTkHide(false)} title="Hiện khung đặt lệnh">▸<span>Đặt lệnh</span></button>
+          : <div className="tk-wrap">
+            <button className="tk-hide-btn" onClick={() => setTkHide(true)} title="Ẩn khung đặt lệnh (biểu đồ/bảng rộng hơn)">◂</button>
+            <OrderTicket ref_={ticket} acc={acc} market={market} setMarket={setMarket} sym={sym} setSym={setSym} onDone={(a) => setAcc(a)} onOpenChart={onOpenChart} />
+            <div className="tk-resize" title="Kéo để chỉnh bề rộng · nhấp đúp để đặt lại" onDoubleClick={() => setTkW(340)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                const x0 = e.clientX, w0 = tkW;
+                const mv = (ev: PointerEvent) => setTkW(Math.max(280, Math.min(560, w0 + ev.clientX - x0)));
+                const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('resizing'); };
+                addEventListener('pointermove', mv); addEventListener('pointerup', up); document.body.classList.add('resizing');
+              }} />
+          </div>}
         <section className="trade-book card">
           <div className="tb-tabs">
             {([['pos', `Danh mục CK (${acc.stocks.length})`], ['ps', `Vị thế phái sinh (${acc.ps.length})`], ['orders', `Sổ lệnh hôm nay${pending ? ` · ${pending} chờ` : ''}`], ['hist', 'Lịch sử lệnh'], ['trades', 'Lịch sử khớp'], ['ledger', 'Biến động số dư'], ['perf', 'Hiệu quả'], ['chart', '📈 Biểu đồ kỹ thuật']] as const).map(([k, l]) => (
@@ -117,6 +135,23 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
         </section>
       </div>
     </div>
+  );
+}
+
+/** Kết quả yêu cầu cấp lại vốn: hiện 1 lần, có nút ✕, tự ẩn sau 30 giây (đánh dấu đã đọc ở chuông thông báo) */
+function ResetResult({ req }: { req: Account['resetReq'] }) {
+  const id = req && req.status !== 'PENDING' && req.doneAt && Date.now() - req.doneAt < 7 * 86400e3 ? `reset:${req.doneAt}` : '';
+  const [gone, setGone] = useState(() => !id || isRead(id));
+  useEffect(() => { setGone(!id || isRead(id)); }, [id]);
+  const close = () => { setGone(true); if (id) markRead([id]); };
+  useEffect(() => { if (gone) return; const t = setTimeout(close, 30_000); return () => clearTimeout(t); }, [gone, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (gone || !req) return null;
+  const ok = req.status === 'APPROVED';
+  return (
+    <span className={`ts-req fade ${ok ? 'ok' : 'no'}`} role="status">
+      {ok ? '✅ Yêu cầu cấp lại vốn đã được duyệt' : '❌ Yêu cầu cấp lại vốn bị từ chối'}
+      <button className="x" onClick={close} title="Đóng (tự ẩn sau 30 giây)">✕</button>
+    </span>
   );
 }
 
@@ -154,9 +189,7 @@ function Summary({ acc, onReset, onCancelReset, isAdmin }: { acc: Account; onRes
             ? <><span className="ts-req">⏳ Đang chờ duyệt cấp lại {vnd(acc.resetReq.capital)}đ</span><button onClick={onCancelReset}>Huỷ yêu cầu</button></>
             : <button onClick={() => onReset(cap)} title={isAdmin ? 'Xoá toàn bộ và bắt đầu lại với số vốn đã chọn' : 'Gửi yêu cầu cấp lại vốn — quản trị viên duyệt mới được làm lại tài khoản'}>{isAdmin ? '↺ Làm lại' : '↺ Xin cấp lại vốn'}</button>}
         </div>}
-        {/* đã duyệt: không cần báo (tài khoản đã được làm lại); chỉ báo khi bị từ chối, trong 3 ngày */}
-        {!mini && acc.resetReq?.status === 'REJECTED' && acc.resetReq.doneAt && Date.now() - acc.resetReq.doneAt < 3 * 86400e3 && (
-          <span className="ts-req no">❌ Yêu cầu cấp lại vốn bị từ chối</span>)}
+        <ResetResult req={acc.resetReq} />
       </div>
       {!mini && <div className="ts-grid">{items.map(([k, v, t]) => <div key={k} title={t}><span>{k}</span>{v}</div>)}</div>}
     </section>

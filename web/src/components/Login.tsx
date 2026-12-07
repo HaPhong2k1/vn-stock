@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import App from '../App';
 import { feed } from '../lib/feed';
-import type { User } from '../lib/api';
+import { normPhone, type User } from '../lib/api';
 
 type Me = { user: User } | { setup: boolean } | null;
 
@@ -29,7 +29,7 @@ export function Root() {
 
 function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [f, setF] = useState({ username: '', password: '', password2: '', name: '', note: '' });
+  const [f, setF] = useState({ username: '', password: '', password2: '', name: '', note: '', phone: '' });
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [busy, setBusy] = useState(false);
   const isReg = setup || mode === 'register';
@@ -37,6 +37,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReg && f.password !== f.password2) { setMsg({ err: 'Mật khẩu nhập lại không khớp' }); return; }
+    if (mode === 'register' && !setup && !normPhone(f.phone)) { setMsg({ err: 'Số điện thoại không hợp lệ: cần 10 số, bắt đầu bằng 03, 05, 07, 08 hoặc 09' }); return; }
     setBusy(true); setMsg({});
     try {
       const url = setup ? '/api/auth/setup' : mode === 'login' ? '/api/auth/login' : '/api/auth/register';
@@ -69,7 +70,11 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
         {inp('password', 'Mật khẩu', 'password', { autoComplete: isReg ? 'new-password' : 'current-password', required: true, minLength: isReg ? 6 : undefined })}
         {isReg && inp('password2', 'Nhập lại mật khẩu', 'password', { autoComplete: 'new-password', required: true })}
         {isReg && inp('name', 'Họ tên', 'text', { maxLength: 60 })}
-        {mode === 'register' && !setup && inp('note', 'Ghi chú cho quản trị viên (SĐT, lý do…)', 'text', { maxLength: 200 })}
+        {mode === 'register' && !setup && (
+          <label>Số điện thoại <span className="req">*</span><input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required placeholder="VD: 0912 345 678" autoComplete="tel" inputMode="tel"
+            className={f.phone && !normPhone(f.phone) ? 'bad' : ''} />{f.phone && !normPhone(f.phone) && <small className="c-down">Cần 10 số, đầu 03/05/07/08/09</small>}</label>
+        )}
+        {mode === 'register' && !setup && inp('note', 'Ghi chú cho quản trị viên (lý do, nơi biết đến…)', 'text', { maxLength: 200 })}
         {msg.err && <div className="login-msg bad">{msg.err}</div>}
         {msg.ok && <div className="login-msg good">{msg.ok}</div>}
         <button className="primary" disabled={busy}>{busy ? 'Đang xử lý…' : setup ? 'Tạo quản trị viên & vào web' : mode === 'login' ? 'Đăng nhập' : 'Gửi đăng ký'}</button>

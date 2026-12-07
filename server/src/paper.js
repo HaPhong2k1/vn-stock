@@ -43,9 +43,21 @@ export function addTradingDays(day, n) {
 }
 const matchable = () => ['ATO', 'CONTINUOUS', 'ATC'].includes(sessionOf());
 
+/**
+ * Loại lệnh theo sàn (quy định hiện hành):
+ *  HOSE: LO, ATO, ATC, MP · HNX: LO, ATC, MOK, MAK, MTL · UPCOM: LO · Phái sinh: LO, ATO, ATC, MOK, MAK, MTL
+ * + Lệnh điều kiện (công ty chứng khoán): STOP (lệnh dừng), TPSL (chốt lời/cắt lỗ OCO), TRAIL (trailing stop); GTD (hiệu lực nhiều ngày).
+ */
+export const ORDER_TYPES = {
+  HOSE: ['LO', 'ATO', 'ATC', 'MP'], HNX: ['LO', 'ATC', 'MOK', 'MAK', 'MTL'], UPCOM: ['LO'], PS: ['LO', 'ATO', 'ATC', 'MOK', 'MAK', 'MTL'],
+};
+export const COND_KINDS = ['STOP', 'TPSL', 'TRAIL'];
+const MARKET_TYPES = ['MP', 'MOK', 'MAK', 'MTL'];
+const TYPE_VN = { LO: 'Lệnh giới hạn', ATO: 'Lệnh mở cửa', ATC: 'Lệnh đóng cửa', MP: 'Lệnh thị trường', MOK: 'Khớp toàn bộ hoặc huỷ', MAK: 'Khớp và huỷ phần còn lại', MTL: 'Thị trường chuyển giới hạn' };
+
 export class PaperTrading {
-  constructor(store, storage, log = console, { isOpen = matchable } = {}) {
-    this.store = store; this.storage = storage; this.log = log; this.isOpen = isOpen;
+  constructor(store, storage, log = console, { isOpen = matchable, session = sessionOf } = {}) {
+    this.store = store; this.storage = storage; this.log = log; this.isOpen = isOpen; this.session = session;
     this.accounts = new Map();   // username -> account
     this.bySym = new Map();      // sym -> Set(username) có lệnh chờ
     this.dirty = new Set();
@@ -53,6 +65,7 @@ export class PaperTrading {
     store.on('stock', (st) => { if (this.bySym.has(st.s)) this.matchSym(st.s); });
     setInterval(() => this.flush(), 2000).unref();
     setInterval(() => this.dayRoll(), 60_000).unref();
+    setInterval(() => this.auctionCheck(), 15_000).unref(); // khớp lệnh ATO / ATC
   }
   onEvent(fn) { this.listeners.add(fn); }
   emit(username, ev) { for (const f of this.listeners) f(username, ev); }
@@ -60,7 +73,7 @@ export class PaperTrading {
   async init() {
     for (const a of await this.storage.paperLoadAll()) {
       this.accounts.set(a.username, a);
-      for (const o of a.orders) if (o.status === 'PENDING') this.watch(o.sym, a.username);
+      for (const o of a.orders) if (o.status === 'PENDING' || o.status === 'WAITING') this.watch(o.sym, a.username);
     }
     this.dayRoll();
     this.log.info(`[paper] ${this.accounts.size} tài khoản giả lập`);
@@ -90,6 +103,35 @@ export class PaperTrading {
     if (old) a.resets = (old.resets || 0) + 1;
     this.accounts.set(username, a); this.touch(a);
     return this.view(username);
+  }
+
+  /** Người dùng xin cấp lại vốn (làm lại tài khoản) => chờ quản trị viên duyệt */
+  requestReset(username, capital, note = '') {
+    const a = this.get(username);
+    capital = [100e6, 500e6, 1e9, 2e9, 5e9, 10e9].includes(Number(capital)) ? Number(capital) : RULES.defaultCapital;
+    if (a.resetReq?.status === 'PENDING') throw err(400, 'Bạn đã có một yêu cầu đang chờ duyệt');
+    a.resetReq = { capital, note: String(note || '').slice(0, 200), at: Date.now(), status: 'PENDING', nav: Math.round(this.nav(a)) };
+    this.touch(a);
+    return this.view(username);
+  }
+  cancelResetRequest(username) {
+    const a = this.get(username);
+    if (a.resetReq?.status === 'PENDING') { a.resetReq.status = 'CANCELLED'; this.touch(a); }
+    return this.view(username);
+  }
+  resetRequests() {
+    return [...this.accounts.values()].filter((a) => a.resetReq).map((a) => ({ user: a.username, ...a.resetReq, curNav: Math.round(this.nav(a)), capitalNow: a.capital, trades: a.trades.length }))
+      .sort((x, y) => Number(y.status === 'PENDING') - Number(x.status === 'PENDING') || y.at - x.at).slice(0, 200);
+  }
+  async resolveReset(username, approve, by) {
+    const a = this.accounts.get(username);
+    if (!a?.resetReq || a.resetReq.status !== 'PENDING') throw err(404, 'Không có yêu cầu đang chờ');
+    const req = { ...a.resetReq, status: approve ? 'APPROVED' : 'REJECTED', by, doneAt: Date.now() };
+    if (approve) await this.reset(username, req.capital);
+    const acc = this.accounts.get(username);
+    acc.resetReq = req; this.touch(acc);
+    this.emit(username, { type: 'reset', status: req.status });
+    return req;
   }
 
   ledger(a, kind, amount, note, ref = '') {
@@ -130,23 +172,31 @@ export class PaperTrading {
   buyingPower(a) { return a.cash + Math.min(0, this.psUnreal(a)) - this.psMargin(a) - this.holds(a).cash; }
 
   // ---------- đặt / huỷ lệnh
-  place(username, body) {
+  place(username, body, { parent = null } = {}) {
     const a = this.get(username);
     const market = body.market === 'ps' ? 'ps' : 'stock';
     const sym = String(body.sym || '').toUpperCase().trim();
     const side = body.side === 'S' ? 'S' : 'B';
-    const type = ['LO', 'MP'].includes(body.type) ? body.type : 'LO';
     const qty = Math.floor(Number(body.qty));
     const st = this.store.stocks.get(sym);
     if (!st) throw err(400, `Không tìm thấy mã ${sym}`);
+    const allowed = ORDER_TYPES[st.ex] || ['LO'];
+    const type = String(body.type || 'LO').toUpperCase();
+    // ----- Lệnh điều kiện: lưu ở trạng thái CHỜ KÍCH HOẠT, kiểm tra sức mua/cổ phiếu khi kích hoạt
+    if (COND_KINDS.includes(type)) return this.placeCond(a, { ...body, market, sym, side, qty, kind: type }, st);
+    if (!allowed.includes(type)) throw err(400, `Sàn ${st.ex === 'PS' ? 'phái sinh' : st.ex} không có lệnh ${type}. Các lệnh được phép: ${allowed.join(', ')}`);
+    const sess = this.session();
+    if (type === 'ATO' && !['PRE_OPEN', 'ATO'].includes(sess) && !body._force) throw err(400, 'Lệnh ATO chỉ đặt được trước 9:15 (phiên mở cửa)');
+    if (type === 'ATC' && !['CONTINUOUS', 'ATC', 'BREAK'].includes(sess) && !body._force) throw err(400, 'Lệnh ATC chỉ đặt được trong phiên (trước 14:45)');
+    if (MARKET_TYPES.includes(type) && !this.isOpen()) throw err(400, `Lệnh ${type} (thị trường) chỉ đặt được trong giờ khớp lệnh liên tục`);
     if ((market === 'ps') !== (st.ex === 'PS')) throw err(400, market === 'ps' ? `${sym} không phải hợp đồng phái sinh` : `${sym} là phái sinh — chọn tab Phái sinh`);
     if (!(qty > 0)) throw err(400, 'Khối lượng không hợp lệ');
     if (market === 'stock' && qty % 100) throw err(400, 'Khối lượng phải là bội số của 100 (lô chẵn)');
     if (market === 'stock' && qty > 500_000) throw err(400, 'Tối đa 500.000 cổ phiếu/lệnh');
     if (market === 'ps' && qty > 500) throw err(400, 'Tối đa 500 hợp đồng/lệnh');
-    if (type === 'MP' && !this.isOpen()) throw err(400, 'Lệnh thị trường (MP) chỉ đặt được trong giờ giao dịch');
     const ceil = num(st.ceil), floor = num(st.floor);
-    let price = type === 'MP' ? (side === 'B' ? ceil : floor) || num(st.last) : round(Number(body.price), 2);
+    // lệnh không ghi giá (ATO/ATC/thị trường): giữ tiền theo giá trần (mua) / sàn (bán) — như các công ty chứng khoán
+    let price = type !== 'LO' ? (side === 'B' ? ceil : floor) || num(st.last) : round(Number(body.price), 2);
     if (!(price > 0)) throw err(400, 'Giá không hợp lệ');
     if (type === 'LO') {
       if (ceil && floor && (price > ceil + 1e-9 || price < floor - 1e-9)) throw err(400, `Giá phải trong khoảng Sàn ${floor} – Trần ${ceil}`);
@@ -170,20 +220,104 @@ export class PaperTrading {
       const need = opening * price * RULES.psMult * RULES.psIM + qty * RULES.psFee;
       if (need > bp + 1) throw err(400, `Không đủ tiền ký quỹ: cần ${Math.round(need).toLocaleString('vi-VN')}đ, sức mua ${Math.round(bp).toLocaleString('vi-VN')}đ`);
     }
-    const o = { id: crypto.randomUUID().slice(0, 8), at: Date.now(), day: vnDate(), market, sym, side, type, price, qty, filled: 0, avgFill: 0, status: 'PENDING', note: '' };
+    const validUntil = this.validUntil(body, type);
+    const o = { id: crypto.randomUUID().slice(0, 8), at: Date.now(), day: vnDate(), market, sym, side, type, price, qty, filled: 0, avgFill: 0, status: 'PENDING', note: '', validUntil, parent };
     a.orders.unshift(o);
     if (a.orders.length > MAX_ORDERS) a.orders.length = MAX_ORDERS;
     this.watch(sym, username);
-    if (this.isOpen()) this.tryMatch(a, o, st, true);
+    if (this.isOpen() && type !== 'ATO' && type !== 'ATC') this.tryMatch(a, o, st, true);
     this.touch(a);
     return o;
+  }
+
+  /** GTD: lệnh giới hạn / điều kiện có thể có hiệu lực tới ngày chỉ định (tối đa 30 ngày) */
+  validUntil(body, type) {
+    if (!body.validUntil || !['LO', ...COND_KINDS].includes(type)) return null;
+    const v = String(body.validUntil).slice(0, 10), today = vnDate();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < today) throw err(400, 'Ngày hết hiệu lực không hợp lệ');
+    if (v > addTradingDays(today, 30)) throw err(400, 'Lệnh GTD tối đa 30 ngày làm việc');
+    return v;
+  }
+
+  /** Đặt lệnh điều kiện */
+  placeCond(a, b, st) {
+    const { market, sym, side, qty, kind } = b;
+    if ((market === 'ps') !== (st.ex === 'PS')) throw err(400, `${sym} không đúng thị trường`);
+    if (!(qty > 0) || (market === 'stock' && qty % 100)) throw err(400, 'Khối lượng không hợp lệ (cổ phiếu: bội số 100)');
+    const last = num(st.last) || num(st.ref);
+    const cond = { kind, sub: b.subType === 'MP' ? 'MARKET' : 'LO' };
+    if (kind === 'STOP') {
+      cond.trigger = round(Number(b.trigger), 2); cond.limit = b.subType === 'MP' ? null : round(Number(b.price) || cond.trigger, 2);
+      if (!(cond.trigger > 0)) throw err(400, 'Nhập giá kích hoạt');
+      if (side === 'B' && cond.trigger <= last) throw err(400, `Lệnh dừng MUA: giá kích hoạt phải cao hơn giá hiện tại ${last}`);
+      if (side === 'S' && cond.trigger >= last) throw err(400, `Lệnh dừng BÁN: giá kích hoạt phải thấp hơn giá hiện tại ${last}`);
+      if (cond.limit && (side === 'B' ? cond.limit < cond.trigger : cond.limit > cond.trigger)) throw err(400, `Lệnh dừng ${side === 'B' ? 'MUA: giá LO phải ≥' : 'BÁN: giá LO phải ≤'} giá kích hoạt ${cond.trigger} (nếu không sẽ khó khớp sau khi kích hoạt)`);
+    } else if (kind === 'TPSL') {
+      cond.tp = round(Number(b.tp), 2) || null; cond.sl = round(Number(b.sl), 2) || null;
+      if (!cond.tp && !cond.sl) throw err(400, 'Nhập giá chốt lời và/hoặc giá cắt lỗ');
+      // BÁN (đóng vị thế mua): chốt lời trên giá, cắt lỗ dưới giá; MUA (đóng vị thế bán khống PS): ngược lại
+      const up = side === 'S';
+      if (cond.tp && (up ? cond.tp <= last : cond.tp >= last)) throw err(400, `Giá chốt lời phải ${up ? 'cao' : 'thấp'} hơn giá hiện tại ${last}`);
+      if (cond.sl && (up ? cond.sl >= last : cond.sl <= last)) throw err(400, `Giá cắt lỗ phải ${up ? 'thấp' : 'cao'} hơn giá hiện tại ${last}`);
+      cond.sub = 'MARKET';
+    } else if (kind === 'TRAIL') {
+      cond.trail = Number(b.trail); cond.pct = !!b.trailPct;
+      if (!(cond.trail > 0) || (cond.pct && cond.trail >= 50)) throw err(400, 'Khoảng trượt không hợp lệ');
+      cond.peak = last; cond.sub = 'MARKET';
+    }
+    const o = { id: crypto.randomUUID().slice(0, 8), at: Date.now(), day: vnDate(), market, sym, side, type: kind, price: cond.limit || 0, qty, filled: 0, avgFill: 0,
+      status: 'WAITING', note: '', cond, validUntil: this.validUntil(b, kind) };
+    a.orders.unshift(o);
+    if (a.orders.length > MAX_ORDERS) a.orders.length = MAX_ORDERS;
+    this.watch(sym, a.username); this.touch(a);
+    return o;
+  }
+
+  /** Kiểm tra lệnh điều kiện theo giá khớp mới nhất; kích hoạt => đặt lệnh con (LO / thị trường) */
+  checkConds(a, st) {
+    const last = num(st.last);
+    if (!last) return;
+    for (const o of a.orders.filter((x) => x.sym === st.s && x.status === 'WAITING')) {
+      const c = o.cond, sell = o.side === 'S';
+      let hit = false, why = '';
+      if (c.kind === 'STOP') { hit = sell ? last <= c.trigger : last >= c.trigger; why = `giá ${last} chạm giá kích hoạt ${c.trigger}`; }
+      else if (c.kind === 'TPSL') {
+        if (c.tp && (sell ? last >= c.tp : last <= c.tp)) { hit = true; why = `chốt lời: giá ${last} chạm ${c.tp}`; }
+        else if (c.sl && (sell ? last <= c.sl : last >= c.sl)) { hit = true; why = `cắt lỗ: giá ${last} chạm ${c.sl}`; }
+      } else if (c.kind === 'TRAIL') {
+        c.peak = sell ? Math.max(c.peak, last) : Math.min(c.peak, last);
+        const gap = c.pct ? (c.peak * c.trail) / 100 : c.trail;
+        if (sell ? last <= c.peak - gap : last >= c.peak + gap) { hit = true; why = `trailing: giá ${last} cách đỉnh/đáy ${c.peak} ≥ ${c.trail}${c.pct ? '%' : ''}`; }
+      }
+      if (!hit) continue;
+      const ex = st.ex, mkt = (ORDER_TYPES[ex] || []).find((t) => ['MP', 'MTL', 'MAK'].includes(t));
+      const sub = c.sub === 'MARKET' ? (mkt || 'LO') : 'LO';
+      const price = sub === 'LO' ? (c.limit || (sell ? num(st.floor) : num(st.ceil)) || last) : undefined;
+      try {
+        const child = this.place(a.username, { market: o.market, sym: o.sym, side: o.side, type: sub, price, qty: o.qty }, { parent: o.id });
+        o.status = 'TRIGGERED'; o.note = `Kích hoạt (${why}) → lệnh ${sub}${child.status === 'FILLED' ? ' đã khớp' : ''}`; o.child = child.id; o.triggeredAt = Date.now();
+      } catch (e) { o.status = 'REJECTED'; o.note = `Kích hoạt (${why}) nhưng bị từ chối: ${e.message}`; }
+      this.touch(a);
+    }
+  }
+
+  /** ATO khớp tại giá mở cửa khi hết phiên ATO; ATC khớp tại giá đóng cửa sau 14:45 */
+  auctionCheck() {
+    const sess = this.session();
+    for (const a of this.accounts.values()) for (const o of a.orders) {
+      if (o.status !== 'PENDING' || (o.type !== 'ATO' && o.type !== 'ATC') || o.day !== vnDate()) continue;
+      const st = this.store.stocks.get(o.sym);
+      if (!st) continue;
+      if (o.type === 'ATO' && ['CONTINUOUS', 'BREAK', 'ATC', 'PUT_THROUGH'].includes(sess) && num(st.open)) this.fill(a, o, num(st.open), st);
+      if (o.type === 'ATC' && ['PUT_THROUGH', 'CLOSED'].includes(sess) && num(st.last)) this.fill(a, o, num(st.last), st);
+    }
   }
 
   cancel(username, id) {
     const a = this.get(username);
     const o = a.orders.find((x) => x.id === id);
     if (!o) throw err(404, 'Không tìm thấy lệnh');
-    if (o.status !== 'PENDING') throw err(400, 'Lệnh đã khớp hoặc đã huỷ');
+    if (o.status !== 'PENDING' && o.status !== 'WAITING') throw err(400, 'Lệnh đã khớp, đã kích hoạt hoặc đã huỷ');
     o.status = 'CANCELLED'; o.note = 'Huỷ bởi người dùng';
     this.touch(a);
     return o;
@@ -196,8 +330,10 @@ export class PaperTrading {
     if (!st || !users) return;
     for (const u of [...users]) {
       const a = this.accounts.get(u);
-      const pend = a ? a.orders.filter((o) => o.sym === sym && o.status === 'PENDING') : [];
-      if (!pend.length) { users.delete(u); continue; }
+      if (a) this.checkConds(a, st);
+      const pend = a ? a.orders.filter((o) => o.sym === sym && o.status === 'PENDING' && o.type !== 'ATO' && o.type !== 'ATC') : [];
+      const waiting = a ? a.orders.some((o) => o.sym === sym && (o.status === 'WAITING' || (o.status === 'PENDING' && (o.type === 'ATO' || o.type === 'ATC')))) : false;
+      if (!pend.length && !waiting) { users.delete(u); continue; }
       for (const o of pend.reverse()) this.tryMatch(a, o, st, false);
     }
     if (!users.size) this.bySym.delete(sym);
@@ -207,7 +343,15 @@ export class PaperTrading {
     const lvl = (side) => { const l = (side === 'a' ? st.a : st.b)?.[0]; return l && typeof l[0] === 'number' ? l[0] : 0; };
     const ask = lvl('a'), bid = lvl('b'), last = num(st.last);
     let px = 0;
-    if (o.type === 'MP') px = o.side === 'B' ? ask || last : bid || last;
+    if (MARKET_TYPES.includes(o.type)) {
+      px = o.side === 'B' ? ask : bid;
+      if (!px) {
+        if (o.type === 'MOK' || o.type === 'MAK') { o.status = 'CANCELLED'; o.note = `${o.type}: không có đối ứng để khớp ngay → huỷ`; this.touch(a); return false; }
+        // MP / MTL: phần chưa khớp chuyển thành lệnh LO tại giá khớp gần nhất
+        if (last) { o.type = 'LO'; o.price = last; o.note = `Chuyển thành LO giá ${last} (không có đối ứng)`; this.touch(a); }
+        return false;
+      }
+    }
     else if (o.side === 'B') { if (ask && ask <= o.price) px = ask; else if (!atPlace && last && last <= o.price) px = o.price; }
     else { if (bid && bid >= o.price) px = bid; else if (!atPlace && last && last >= o.price) px = o.price; }
     if (!px) return false;
@@ -273,7 +417,7 @@ export class PaperTrading {
     const today = vnDate();
     for (const a of this.accounts.values()) {
       if (a.day === today) continue;
-      for (const o of a.orders) if (o.status === 'PENDING' && o.day < today) { o.status = 'EXPIRED'; o.note = 'Hết hiệu lực cuối ngày'; }
+      for (const o of a.orders) if ((o.status === 'PENDING' || o.status === 'WAITING') && o.day < today && (!o.validUntil || o.validUntil < today)) { o.status = 'EXPIRED'; o.note = o.validUntil ? `Hết hiệu lực (GTD đến ${o.validUntil})` : 'Hết hiệu lực cuối ngày'; }
       a.nav.push({ day: a.day, nav: Math.round(this.nav(a)) });
       if (a.nav.length > 400) a.nav.shift();
       a.day = today; this.touch(a);
@@ -301,11 +445,11 @@ export class PaperTrading {
     const nav = a.cash + stockValue + psUnreal;
     const prevNav = a.nav.length ? a.nav[a.nav.length - 1].nav : a.capital;
     return {
-      username, capital: a.capital, createdAt: a.createdAt, resets: a.resets || 0, rules: RULES, session: sessionOf(), canMatch: this.isOpen(),
+      username, capital: a.capital, createdAt: a.createdAt, resets: a.resets || 0, resetReq: a.resetReq || null, rules: RULES, session: sessionOf(), canMatch: this.isOpen(),
       cash: a.cash, buyingPower: this.buyingPower(a), holdCash: holds.cash, stockValue, psUnreal, psMargin, nav,
       pnl: nav - a.capital, pnlPct: ((nav - a.capital) / a.capital) * 100, todayPnl: nav - prevNav, realized: a.realized, fees: a.fees,
       stocks, ps,
-      orders: a.orders.filter((o) => o.day === today || o.status === 'PENDING').slice(0, 200),
+      orders: a.orders.filter((o) => o.day === today || o.status === 'PENDING' || o.status === 'WAITING').slice(0, 200), orderTypes: ORDER_TYPES,
       orderHistory: a.orders.slice(0, 300), trades: a.trades.slice(0, 300), ledger: a.ledger.slice(0, 500),
       navHistory: [...a.nav, { day: today, nav: Math.round(nav) }],
       stats: this.stats(a),

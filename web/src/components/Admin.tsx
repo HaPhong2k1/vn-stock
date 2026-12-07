@@ -22,14 +22,15 @@ export function Admin({ me }: { me: User }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [st, setSt] = useState<Stats | null>(null);
   const [err, setErr] = useState('');
-  const [nf, setNf] = useState({ username: '', password: '', name: '', role: 'user' });
-  const load = () => Promise.all([api<Row[]>('/admin/users'), api<Stats>('/admin/stats')]).then(([u, s]) => { setRows(u); setSt(s); setErr(''); }).catch((e) => setErr(e.message));
+  const [nf, setNf] = useState({ username: '', password: '', name: '', role: 'user', phone: '' });
+  const [resets, setResets] = useState<{ user: string; name: string; capital: number; note: string; at: number; status: string; curNav: number; capitalNow: number; trades: number; by?: string }[]>([]);
+  const load = () => Promise.all([api<Row[]>('/admin/users'), api<Stats>('/admin/stats'), api<typeof resets>('/admin/paper-resets')]).then(([u, s, r]) => { setRows(u); setSt(s); setResets(r); setErr(''); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
 
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await load(); } catch (e: any) { alert(e.message); } };
   const patch = (u: string, body: object) => act(() => api(`/admin/users/${u}`, { method: 'PATCH', body }));
   const resetPw = (u: string) => { const p = prompt(`Mật khẩu mới cho "${u}" (tối thiểu 6 ký tự):`); if (p) patch(u, { password: p }); };
-  const create = (e: React.FormEvent) => { e.preventDefault(); act(async () => { await api('/admin/users', { method: 'POST', body: nf }); setNf({ username: '', password: '', name: '', role: 'user' }); }); };
+  const create = (e: React.FormEvent) => { e.preventDefault(); act(async () => { await api('/admin/users', { method: 'POST', body: nf }); setNf({ username: '', password: '', name: '', role: 'user', phone: '' }); }); };
   const pending = rows.filter((r) => !r.active && !r.lastLogin);
   const loadCls = (v: number, warn: number, bad: number) => (v >= bad ? 'c-down' : v >= warn ? 'c-ref' : 'c-up');
 
@@ -52,13 +53,29 @@ export function Admin({ me }: { me: User }) {
         </section>
       )}
 
+      {resets.some((r) => r.status === 'PENDING') && (
+        <section className="card">
+          <h3>💰 Yêu cầu cấp lại vốn giao dịch giả lập ({resets.filter((r) => r.status === 'PENDING').length})</h3>
+          <table className="grid">
+            <thead><tr><th>Tài khoản</th><th>Vốn hiện tại</th><th>NAV hiện tại</th><th>Lãi/lỗ</th><th>Số lệnh</th><th>Xin cấp</th><th>Lý do</th><th>Gửi lúc</th><th /></tr></thead>
+            <tbody>{resets.filter((r) => r.status === 'PENDING').map((r) => (
+              <tr key={r.user}><td><b>{r.user}</b> <span className="muted">{r.name}</span></td><td>{r.capitalNow.toLocaleString('vi-VN')}</td><td>{r.curNav.toLocaleString('vi-VN')}</td>
+                <td className={r.curNav >= r.capitalNow ? 'c-up' : 'c-down'}>{(((r.curNav - r.capitalNow) / r.capitalNow) * 100).toFixed(2)}%</td><td>{r.trades}</td>
+                <td><b>{r.capital.toLocaleString('vi-VN')}</b></td><td className="muted">{r.note}</td><td>{ago(r.at)}</td>
+                <td><div className="row-act"><button className="primary" onClick={() => confirm(`Duyệt: làm lại tài khoản giả lập của "${r.user}" với vốn ${r.capital.toLocaleString('vi-VN')}đ?`) && act(() => api(`/admin/paper-resets/${r.user}`, { method: 'POST', body: { approve: true } }))}>✓ Duyệt</button>
+                  <button onClick={() => act(() => api(`/admin/paper-resets/${r.user}`, { method: 'POST', body: { approve: false } }))}>✕ Từ chối</button></div></td></tr>
+            ))}</tbody>
+          </table>
+        </section>
+      )}
+
       {pending.length > 0 && (
         <section className="card">
           <h3>🕓 Chờ duyệt ({pending.length})</h3>
           <table className="grid">
-            <thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Ghi chú</th><th>Đăng ký</th><th /></tr></thead>
+            <thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Số điện thoại</th><th>Ghi chú</th><th>Đăng ký</th><th /></tr></thead>
             <tbody>{pending.map((r) => (
-              <tr key={r.username}><td><b>{r.username}</b></td><td>{r.name}</td><td className="muted">{r.note}</td><td>{ago(r.createdAt)}</td>
+              <tr key={r.username}><td><b>{r.username}</b></td><td>{r.name}</td><td>{r.phone || '—'}</td><td className="muted">{r.note}</td><td>{ago(r.createdAt)}</td>
                 <td><div className="row-act"><button className="primary" onClick={() => patch(r.username, { active: true })}>✓ Duyệt</button>
                   <button onClick={() => confirm(`Từ chối & xoá "${r.username}"?`) && act(() => api(`/admin/users/${r.username}`, { method: 'DELETE' }))}>✕ Từ chối</button></div></td></tr>
             ))}</tbody>
@@ -69,7 +86,7 @@ export function Admin({ me }: { me: User }) {
       <section className="card">
         <h3>👥 Người dùng ({rows.length})</h3>
         <table className="grid admin-users">
-          <thead><tr><th>Trạng thái</th><th>Tài khoản</th><th>Họ tên</th><th>Vai trò</th><th>Đăng nhập cuối</th><th>Hoạt động cuối</th><th>Phiên</th><th>IP</th><th /></tr></thead>
+          <thead><tr><th>Trạng thái</th><th>Tài khoản</th><th>Họ tên</th><th>Điện thoại</th><th>Vai trò</th><th>Đăng nhập cuối</th><th>Hoạt động cuối</th><th>Phiên</th><th>IP</th><th /></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.username} className={r.active ? '' : 'off'}>
               <td>{!r.active ? <span className="tag sell">{r.lastLogin ? 'Bị khoá' : 'Chờ duyệt'}</span>
@@ -77,6 +94,7 @@ export function Admin({ me }: { me: User }) {
                   : <span className="muted">○ Offline</span>}</td>
               <td><b>{r.username}</b>{r.username === me.username && <span className="muted"> (bạn)</span>}{r.note && <div className="muted note">{r.note}</div>}</td>
               <td>{r.name}</td>
+              <td>{r.phone ? <a href={`tel:${r.phone}`}>{r.phone}</a> : '—'}</td>
               <td><select value={r.role} disabled={r.username === me.username} onChange={(e) => patch(r.username, { role: e.target.value })}>
                 <option value="user">Người dùng</option><option value="admin">Quản trị</option></select></td>
               <td>{ago(r.lastLogin)}</td>
@@ -102,6 +120,7 @@ export function Admin({ me }: { me: User }) {
           <label>Tên đăng nhập <input value={nf.username} onChange={(e) => setNf({ ...nf, username: e.target.value })} required placeholder="vd: an.nguyen" /></label>
           <label>Mật khẩu <input value={nf.password} onChange={(e) => setNf({ ...nf, password: e.target.value })} required minLength={6} /></label>
           <label>Họ tên <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} /></label>
+          <label>Số điện thoại <input value={nf.phone} onChange={(e) => setNf({ ...nf, phone: e.target.value })} placeholder="không bắt buộc" /></label>
           <label>Vai trò <select value={nf.role} onChange={(e) => setNf({ ...nf, role: e.target.value })}><option value="user">Người dùng</option><option value="admin">Quản trị</option></select></label>
           <button className="primary">Tạo</button>
         </form>

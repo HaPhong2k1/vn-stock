@@ -14,6 +14,12 @@ const USER_RE = /^[a-z0-9._-]{3,32}$/;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 64, (e, k) => (e ? rej(e) : res(k.toString('hex')))));
 const err = (status, message) => Object.assign(new Error(message), { status });
+/** Số điện thoại Việt Nam: 10 số, đầu 03/05/07/08/09 (chấp nhận +84 / 84 / dấu cách, chấm, gạch) => chuẩn hoá về 0xxxxxxxxx */
+export function normalizePhone(raw) {
+  let p = String(raw || '').replace(/[\s.\-()]/g, '');
+  if (p.startsWith('+84')) p = '0' + p.slice(3); else if (/^84\d{9}$/.test(p)) p = '0' + p.slice(2);
+  return /^0(3|5|7|8|9)\d{8}$/.test(p) ? p : null;
+}
 
 export class Auth {
   constructor(storage, log = console) {
@@ -38,16 +44,22 @@ export class Auth {
   }
 
   get needsSetup() { return this.users.size === 0; }
-  publicUser(u) { return u && { username: u.username, name: u.name || '', role: u.role, active: u.active, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, lastSeen: u.lastSeen || 0, note: u.note || '' }; }
+  publicUser(u) { return u && { username: u.username, name: u.name || '', role: u.role, active: u.active, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, lastSeen: u.lastSeen || 0, note: u.note || '', phone: u.phone || '' }; }
 
-  async createUser({ username, password, role = 'user', active = true, name = '', note = '' }) {
+  async createUser({ username, password, role = 'user', active = true, name = '', note = '', phone = '', requirePhone = false }) {
     username = String(username || '').trim().toLowerCase();
     if (!USER_RE.test(username)) throw err(400, 'Tên đăng nhập 3–32 ký tự: chữ thường, số, dấu . _ -');
     if (String(password || '').length < 6) throw err(400, 'Mật khẩu tối thiểu 6 ký tự');
     if (this.users.has(username)) throw err(409, 'Tên đăng nhập đã tồn tại');
+    let ph = null;
+    if (phone || requirePhone) {
+      ph = normalizePhone(phone);
+      if (!ph) throw err(400, 'Số điện thoại không hợp lệ (10 số, bắt đầu bằng 03, 05, 07, 08 hoặc 09)');
+      if ([...this.users.values()].some((u) => u.phone === ph)) throw err(409, 'Số điện thoại đã được dùng cho tài khoản khác');
+    }
     const salt = crypto.randomBytes(16).toString('hex');
     const u = { username, salt, hash: await scrypt(String(password), salt), role: role === 'admin' ? 'admin' : 'user', active: !!active,
-      name: String(name).slice(0, 60), note: String(note).slice(0, 200), createdAt: Date.now(), lastLogin: 0, lastSeen: 0 };
+      name: String(name).slice(0, 60), note: String(note).slice(0, 200), phone: ph || '', createdAt: Date.now(), lastLogin: 0, lastSeen: 0 };
     this.users.set(username, u);
     await this.storage.userSave(u);
     return u;
@@ -111,6 +123,12 @@ export class Auth {
     if (patch.active !== undefined) u.active = !!patch.active;
     if (patch.name !== undefined) u.name = String(patch.name).slice(0, 60);
     if (patch.note !== undefined) u.note = String(patch.note).slice(0, 200);
+    if (patch.phone !== undefined) {
+      const ph = patch.phone ? normalizePhone(patch.phone) : '';
+      if (ph === null) throw err(400, 'Số điện thoại không hợp lệ');
+      if (ph && [...this.users.values()].some((x) => x.phone === ph && x.username !== username)) throw err(409, 'Số điện thoại đã được dùng cho tài khoản khác');
+      u.phone = ph;
+    }
     if (this.adminCount() === 0) { u.role = 'admin'; u.active = true; throw err(400, 'Phải còn ít nhất 1 quản trị viên đang hoạt động'); }
     if (patch.password) await this.setPassword(username, patch.password); else await this.storage.userSave(u);
     if (!u.active) await this.logoutUser(username);
@@ -124,6 +142,20 @@ export class Auth {
     this.users.delete(username);
     await this.logoutUser(username);
     await this.storage.userDelete(username);
+  }
+
+  /** Watchlist của người dùng: [{id, name, syms[]}] (tối đa 20 danh mục × 300 mã) */
+  getWatchlists(username) { return this.users.get(username)?.watchlists || []; }
+  async setWatchlists(username, lists) {
+    const u = this.users.get(username);
+    if (!u) throw err(404, 'Không tìm thấy tài khoản');
+    if (!Array.isArray(lists)) throw err(400, 'Dữ liệu không hợp lệ');
+    u.watchlists = lists.slice(0, 20).map((l, i) => ({
+      id: String(l.id || `wl${i}`).slice(0, 24), name: String(l.name || `Danh mục ${i + 1}`).slice(0, 40),
+      syms: [...new Set((Array.isArray(l.syms) ? l.syms : []).map((x) => String(x).toUpperCase()).filter((x) => /^[A-Z0-9]{2,12}$/.test(x)))].slice(0, 300),
+    }));
+    await this.storage.userSave(u);
+    return u.watchlists;
   }
 
   adminCount() { return [...this.users.values()].filter((u) => u.role === 'admin' && u.active).length; }

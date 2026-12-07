@@ -1,0 +1,22 @@
+// Nhóm ngành (danh sách mã tiêu biểu theo ngành, tham khảo phân ngành ICB). Mã không còn niêm yết sẽ tự bị lọc bỏ.
+export const SECTORS = [
+  { id: 'bank', name: '🏦 Ngân hàng', syms: 'VCB BID CTG TCB MBB ACB VPB HDB STB TPB VIB SHB LPB MSB OCB EIB SSB NAB BAB ABB KLB VAB BVB SGB PGB NVB VBB'.split(' ') },
+  { id: 'sec', name: '📈 Chứng khoán', syms: 'SSI VND VCI HCM SHS MBS VIX FTS BSI CTS AGR ORS VDS TVS BVS APS EVS TCI DSC VCK PSI IVS WSS'.split(' ') },
+  { id: 're', name: '🏢 Bất động sản', syms: 'VHM VIC VRE NVL KDH NLG DXG PDR DIG CEO HDG DXS NTL SCR TCH HQC QCG CRE ITA IJC KHG HDC TIG VPI NBB'.split(' ') },
+  { id: 'ip', name: '🏭 Khu công nghiệp', syms: 'KBC IDC SZC BCM GVR PHR VGC LHG SIP NTC TIP D2D DPR'.split(' ') },
+  { id: 'steel', name: '🔩 Thép', syms: 'HPG HSG NKG TLH SMC POM VGS TVN TIS DTL'.split(' ') },
+  { id: 'oil', name: '🛢 Dầu khí', syms: 'GAS PLX PVS PVD PVT BSR OIL PVC PVB CNG PLC PSH'.split(' ') },
+  { id: 'power', name: '⚡ Điện & năng lượng', syms: 'POW REE GEG PC1 NT2 PPC GEX VSH QTP HND TV2 BCG KHP SBA'.split(' ') },
+  { id: 'retail', name: '🛒 Bán lẻ', syms: 'MWG FRT PNJ DGW PET AST'.split(' ') },
+  { id: 'food', name: '🍜 Thực phẩm & đồ uống', syms: 'VNM MSN SAB MCH KDC QNS SBT LSS DBC BAF HAG PAN TAC'.split(' ') },
+  { id: 'tech', name: '💻 Công nghệ & viễn thông', syms: 'FPT CMG ELC VGI CTR FOX TTN ICT SAM ST8 VTP'.split(' ') },
+  { id: 'cons', name: '🏗 Xây dựng & vật liệu', syms: 'CTD HBC VCG FCN CII HHV LCG C4G DPG HUT KSB BMP NTP DHA CTI'.split(' ') },
+  { id: 'chem', name: '🧪 Hoá chất & phân bón', syms: 'DGC DCM DPM CSV LAS BFC DDV PAT'.split(' ') },
+  { id: 'rubber', name: '🌳 Cao su', syms: 'GVR PHR DPR DRI TRC'.split(' ') },
+  { id: 'fish', name: '🐟 Thuỷ sản', syms: 'VHC ANV IDI FMC ASM CMX ACL MPC'.split(' ') },
+  { id: 'textile', name: '🧵 Dệt may', syms: 'TCM MSH TNG GIL VGT STK ADS'.split(' ') },
+  { id: 'logi', name: '🚢 Cảng biển & logistics', syms: 'GMD HAH VSC VOS SCS SGN VTP SKG TCL'.split(' ') },
+  { id: 'air', name: '✈️ Hàng không', syms: 'VJC HVN ACV SGN SCS AST NCT'.split(' ') },
+  { id: 'ins', name: '🛡 Bảo hiểm', syms: 'BVH BMI PVI MIG BIC PGI VNR PTI ABI'.split(' ') },
+  { id: 'pharma', name: '💊 Y tế & dược', syms: 'DHG IMP DBD DHT TRA DMC JVC DVN AMV'.split(' ') },
+];

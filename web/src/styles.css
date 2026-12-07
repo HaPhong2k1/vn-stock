@@ -593,3 +593,35 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .cp-trades th { position: sticky; top: 0; background: #131722; color: #9598a1; font-weight: 500; }
 .cp-head { cursor: pointer; user-select: none; }
 .cp-mini { font-weight: 700; color: #fff !important; }
+
+/* ---- Phiếu lệnh: loại lệnh & lệnh điều kiện ---- */
+.tk-types { display: flex; flex-wrap: wrap; gap: 4px; }
+.tk-types button { flex: 1 0 auto; min-width: 46px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); padding: 5px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; cursor: pointer; }
+.tk-types button.on { color: var(--text); border-color: var(--floor); background: color-mix(in srgb, var(--floor) 16%, transparent); }
+.tk-types.cond button.on { border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 18%, transparent); }
+.tk-hint { font-size: 11px; line-height: 1.4; color: var(--muted); background: var(--bg); border: 1px dashed var(--line); border-radius: 6px; padding: 5px 8px; }
+.tk-in { width: 100%; padding: 7px 8px; font-size: 14px; font-weight: 700; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 0; }
+.tk-trail { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+.tk-mk { color: #f59e0b; }
+.ts-req { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: color-mix(in srgb, #f59e0b 16%, transparent); color: #f59e0b; }
+.ts-req.ok { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--up); }
+.ts-req.no { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down); }
+/* ---- Watchlist & ngành trên bảng giá ---- */
+.wl-menus { display: flex; gap: 4px; }
+.wl-dd { position: relative; }
+.wl-dd > button { border: 1px solid var(--line); background: transparent; padding: 4px 12px; border-radius: 4px; font-weight: 600; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.wl-dd > button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+.wl-pop { position: absolute; z-index: 45; top: calc(100% + 4px); left: 0; width: 280px; max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.35); padding: 6px; }
+.wl-pop-h { font-size: 11px; color: var(--muted); padding: 4px 8px; text-transform: uppercase; }
+.wl-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.wl-item:hover { background: var(--head); }
+.wl-item.on { background: color-mix(in srgb, var(--floor) 16%, transparent); }
+.wl-item span { flex: 1; font-weight: 600; }
+.wl-item small { color: var(--muted); }
+.wl-copy { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 4px; padding: 0 6px; cursor: pointer; }
+.wl-act { display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.wl-act button { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+.wl-add { display: inline-flex; align-items: center; gap: 6px; }
+.wl-add input { padding: 5px 8px; border: 1px dashed var(--floor); border-radius: 4px; background: var(--bg); color: var(--text); width: 250px; text-transform: uppercase; }
+.req { color: var(--down); }
+.login-card input.bad { border-color: var(--down); }

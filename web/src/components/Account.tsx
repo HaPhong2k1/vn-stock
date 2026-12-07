@@ -4,11 +4,12 @@ import { api, type User } from '../lib/api';
 /** Trang thông tin tài khoản: sửa họ tên, đổi mật khẩu, đăng xuất */
 export function Account({ user, onUser, onLogout }: { user: User; onUser: (u: User) => void; onLogout: () => void }) {
   const [name, setName] = useState(user.name);
+  const [phone, setPhone] = useState(user.phone || '');
   const [pw, setPw] = useState({ old: '', password: '', password2: '' });
   const [msg, setMsg] = useState<{ k: string; ok?: string; err?: string }>({ k: '' });
   const saveName = async (e: React.FormEvent) => {
     e.preventDefault();
-    try { onUser(await api<User>('/auth/me', { method: 'PATCH', body: { name } })); setMsg({ k: 'name', ok: 'Đã lưu họ tên' }); } catch (er: any) { setMsg({ k: 'name', err: er.message }); }
+    try { onUser(await api<User>('/auth/me', { method: 'PATCH', body: { name, phone } })); setMsg({ k: 'name', ok: 'Đã lưu thông tin' }); } catch (er: any) { setMsg({ k: 'name', err: er.message }); }
   };
   const savePw = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,6 +33,7 @@ export function Account({ user, onUser, onLogout }: { user: User; onUser: (u: Us
           <h3>Thông tin cá nhân</h3>
           <label>Tên đăng nhập<input value={user.username} disabled /></label>
           <label>Họ tên hiển thị<input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} /></label>
+          <label>Số điện thoại<input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="VD: 0912345678" /></label>
           {m('name')}
           <button className="primary">Lưu thay đổi</button>
         </form>

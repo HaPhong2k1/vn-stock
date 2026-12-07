@@ -12,6 +12,7 @@ import { Toasts } from './components/Toasts';
 import { Admin } from './components/Admin';
 import { TradeView } from './components/Trade';
 import { Account } from './components/Account';
+import { useWatchlists, WatchMenus, AddToList } from './components/Watchlists';
 import type { User } from './lib/api';
 
 // Menu dọc bên trái
@@ -24,17 +25,19 @@ const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
   { k: 'account', icon: '👤', label: 'Tài khoản' },
 ];
 
-const TABS = ['WATCH', 'VN30', 'PS', 'HOSE', 'HNX30', 'HNX', 'UPCOM'] as const;
+const TABS = ['VN30', 'PS', 'HOSE', 'HNX30', 'HNX', 'UPCOM'] as const;
 const LABEL: Record<string, string> = { PS: 'Phái sinh', WATCH: '★ Danh mục', VN30: 'VN30', HOSE: 'HOSE', HNX30: 'HNX30', HNX: 'HNX', UPCOM: 'UPCOM' };
 
-function loadWatch(): string[] {
-  try { return JSON.parse(localStorage.getItem('watch') || '["FPT","VNM","HPG","SSI","MWG","VCB"]'); } catch { return []; }
-}
 
 export default function App({ user, onLogout, onUser }: { user: User; onLogout: () => void; onUser: (u: User) => void }) {
   const f = useGlobal();
   const [tab, setTab] = useState<string>(() => { try { return localStorage.getItem('tab') || 'VN30'; } catch { return 'VN30'; } });
-  const [watch, setWatch] = useState<string[]>(loadWatch);
+  // Watchlist (nhiều danh mục, lưu theo tài khoản) + nhóm ngành
+  const wl = useWatchlists();
+  const curWl = tab.startsWith('WL:') ? wl.lists.find((l) => l.id === tab.slice(3)) : undefined;
+  const starList = curWl || wl.lists[0]; // nút ★ trên bảng giá thêm/bớt mã vào danh mục đang mở (hoặc danh mục đầu tiên)
+  const watch = starList?.syms || [];
+  useEffect(() => { if (tab === 'WATCH' && wl.lists[0]) setTab('WL:' + wl.lists[0].id); else if (tab.startsWith('WL:') && !curWl && wl.lists[0]) setTab('WL:' + wl.lists[0].id); }, [tab, wl.lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
   const [view, setViewRaw] = useState<string>(() => { try { return localStorage.getItem('view') || 'board'; } catch { return 'board'; } });
@@ -51,14 +54,15 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   const [alertSym, setAlertSym] = useState<string | undefined>();
   const watchSet = useMemo(() => new Set(watch), [watch]);
 
-  useEffect(() => { try { localStorage.setItem('watch', JSON.stringify(watch)); localStorage.setItem('tab', tab); } catch { /* ignore */ } }, [watch, tab]);
+  useEffect(() => { try { localStorage.setItem('tab', tab); } catch { /* ignore */ } }, [tab]);
 
   const groupsKey = Object.keys(f.groups).join();
   const syms = useMemo(() => {
-    const base = tab === 'WATCH' ? watch : tab === 'PS' ? [...(f.groups.PS || [])] : [...(f.groups[tab] || [])].sort();
+    const sec = tab.startsWith('SEC:') ? wl.sectors.find((g) => g.id === tab.slice(4)) : null;
+    const base = curWl ? curWl.syms : sec ? sec.syms : tab === 'PS' ? [...(f.groups.PS || [])] : [...(f.groups[tab] || [])].sort();
     const qq = q.trim().toUpperCase();
     return qq ? base.filter((s) => s.includes(qq)) : base;
-  }, [tab, watch, q, groupsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, curWl, wl.sectors, q, groupsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Đăng ký realtime cho các mã của tab hiện tại + mã đang xem chi tiết
   useEffect(() => {
@@ -66,7 +70,8 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
     feed.subscribe([...base, 'VN30F1M', ...(pick ? [pick] : []), ...(full ? watch : []), ...(view === 'trade' ? extraSubs : [])]); // biểu đồ toàn màn hình: giá danh mục ở bảng phụ // VN30F1M luôn hiển thị trên thanh chỉ số
   }, [syms, pick, view, full, watch, extraSubs]);
 
-  const toggleWatch = useCallback((s: string) => setWatch((w) => (w.includes(s) ? w.filter((x) => x !== s) : [...w, s])), []);
+  const starId = starList?.id;
+  const toggleWatch = useCallback((s: string) => { if (starId) wl.ops.toggle(starId, s); }, [starId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allSyms = useMemo(() => new Set(Object.values(f.groups).flat()), [groupsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Chọn mã từ bảng giá / ô tìm kiếm / thẻ VN30F1M => mở thẳng biểu đồ toàn màn hình
@@ -96,9 +101,11 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
         </aside>
         <div className="content">
       {view === 'board' && <nav className="toolbar">
+        <WatchMenus tab={tab} setTab={setTab} {...wl} />
         {TABS.map((t) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{LABEL[t]}</button>
         ))}
+        {curWl && <AddToList list={curWl} valid={allSyms} onAdd={(xs) => wl.ops.add(curWl.id, xs)} />}
         <input placeholder="Tìm mã (Enter để xem chi tiết)" value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && onSearchEnter()} />
         <span className="muted count">{syms.length} mã · {tab === 'PS' ? 'Giá: điểm · KL: hợp đồng · cột Room = OI' : 'Giá: nghìn đồng · KL: cổ phiếu'}</span>
@@ -106,7 +113,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       <main className={pick ? `with-detail${wide ? ' wide' : ''}` : ''}>
         {view === 'board' && <PriceBoard syms={syms} watch={watchSet} onPick={openFull} onToggleWatch={toggleWatch} />}
         {view === 'screener' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
-        {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} />}
+        {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} isAdmin={user.role === 'admin'} />}
         {view === 'admin' && user.role === 'admin' && <Admin me={user} />}
         {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} />}
         {view === 'account' && <Account user={user} onUser={onUser} onLogout={onLogout} />}

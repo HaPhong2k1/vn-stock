@@ -21,6 +21,7 @@ import { Candles } from './candles.js';
 import { Auth, COOKIE, readCookie } from './auth.js';
 import { PaperTrading } from './paper.js';
 import { Vn30fCombo } from './vn30f.js';
+import { SECTORS } from '../../shared/sectors.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 
@@ -44,7 +45,7 @@ await paper.init();
 const app = express();
 app.set('trust proxy', 1); // Render đứng sau proxy HTTPS
 app.use(compression());
-app.use(express.json({ limit: '20kb' }));
+app.use(express.json({ limit: '64kb' }));
 
 // ---- Theo dõi tải server (hiển thị ở trang Quản trị)
 const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
@@ -90,7 +91,7 @@ app.post('/api/auth/setup', asyncH(async (req, res) => {
 app.post('/api/auth/register', asyncH(async (req) => {
   if (auth.needsSetup) throw Object.assign(new Error('Hệ thống chưa có quản trị viên'), { status: 400 });
   auth.checkRate(ipOf(req)); auth.fail(ipOf(req)); // tính vào giới hạn để chống tạo hàng loạt
-  const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name: req.body?.name, note: req.body?.note, active: auth.autoApprove });
+  const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name: req.body?.name, note: req.body?.note, phone: req.body?.phone, requirePhone: true, active: auth.autoApprove });
   return { ok: true, pending: !u.active };
 }));
 
@@ -121,7 +122,11 @@ app.post('/api/auth/password', asyncH(async (req) => {
 }));
 
 // Sửa thông tin tài khoản của chính mình
-app.patch('/api/auth/me', asyncH(async (req) => auth.publicUser(await auth.updateUser(req.user.username, { name: req.body?.name }))));
+app.patch('/api/auth/me', asyncH(async (req) => auth.publicUser(await auth.updateUser(req.user.username, { name: req.body?.name, ...(req.body?.phone !== undefined ? { phone: req.body.phone } : {}) }))));
+// Watchlist (danh mục theo dõi) — lưu theo tài khoản
+app.get('/api/me/watchlists', asyncH(async (req) => auth.getWatchlists(req.user.username)));
+app.put('/api/me/watchlists', asyncH(async (req) => auth.setWatchlists(req.user.username, req.body?.lists)));
+app.get('/api/sectors', asyncH(async () => SECTORS.map((g) => ({ ...g, syms: g.syms.filter((x) => store.stocks.has(x)) }))));
 
 // ---- Chỉ báo VN30F Combo (footprint + dư mua/bán + MA10/MA20 + Sóng thần) & kiểm định
 const COMBO_KEYS = ['maFast', 'maSlow', 'crossWithin', 'useFootprint', 'domPct', 'useDepth', 'depthPct', 'wave', 'slMode', 'swingBars', 'slAtr', 'slAtrOnly', 'tpMode', 'fibLegBars', 'fib', 'exitAt', 'sessionExit', 'feePts'];
@@ -135,7 +140,9 @@ app.get('/api/vn30f/combo', asyncH(async (req) => {
 app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username)));
 app.post('/api/paper/orders', asyncH(async (req) => { const o = paper.place(req.user.username, req.body || {}); return { order: o, account: paper.view(req.user.username) }; }));
 app.delete('/api/paper/orders/:id', asyncH(async (req) => { paper.cancel(req.user.username, req.params.id); return paper.view(req.user.username); }));
-app.post('/api/paper/reset', asyncH(async (req) => paper.reset(req.user.username, req.body?.capital)));
+// Làm lại tài khoản: quản trị viên làm ngay; người dùng gửi yêu cầu chờ quản trị viên duyệt
+app.post('/api/paper/reset', asyncH(async (req) => (req.user.role === 'admin' ? paper.reset(req.user.username, req.body?.capital) : paper.requestReset(req.user.username, req.body?.capital, req.body?.note))));
+app.delete('/api/paper/reset', asyncH(async (req) => paper.cancelResetRequest(req.user.username)));
 app.get('/api/paper/leaderboard', asyncH(async () => paper.leaderboard()));
 
 // ---- Quản trị
@@ -165,12 +172,14 @@ app.delete('/api/admin/users/:u', asyncH(async (req) => {
 app.post('/api/admin/users/:u/logout', asyncH(async (req) => {
   adminOnly(req); await auth.logoutUser(req.params.u); hub.kick((ws) => ws.user === req.params.u); return { ok: true };
 }));
+app.get('/api/admin/paper-resets', asyncH(async (req) => { adminOnly(req); return paper.resetRequests().map((r) => ({ ...r, name: auth.users.get(r.user)?.name || '' })); }));
+app.post('/api/admin/paper-resets/:u', asyncH(async (req) => { adminOnly(req); return paper.resolveReset(req.params.u, !!req.body?.approve, req.user.username); }));
 app.get('/api/admin/stats', asyncH(async (req) => {
   adminOnly(req);
   const conns = hub.online(), m = process.memoryUsage();
   return {
     onlineUsers: new Set(conns.map((c) => c.user)).size, connections: conns.length, users: auth.users.size,
-    pending: [...auth.users.values()].filter((u) => !u.active).length,
+    pending: [...auth.users.values()].filter((u) => !u.active).length, resetPending: paper.resetRequests().filter((r) => r.status === 'PENDING').length,
     activeToday: [...auth.users.values()].filter((u) => u.lastSeen > Date.now() - 86400_000).length,
     server: { cpu: perf.cpu, loopP99: perf.loopP99, loopMax: perf.loopMax, rssMB: Math.round(m.rss / 1e6), heapMB: Math.round(m.heapUsed / 1e6),
       uptimeMin: Math.round(process.uptime() / 60), reqPerMin: perf.reqPerMin, analytics: analytics.stats },

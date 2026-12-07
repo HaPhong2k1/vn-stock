@@ -46,14 +46,70 @@ test('phái sinh: Long rồi Short đóng vị thế, lãi lỗ theo điểm × 
   await pt.init();
   st.set('VN30F1M', { ex: 'PS', ref: 1750, ceil: 1872.5, floor: 1627.5, last: 1750, a: [[1750.2, 10]], b: [[1750, 10]] });
   assert.throws(() => pt.place('u', { market: 'stock', sym: 'VN30F1M', side: 'B', price: 1750, qty: 1 }), /phái sinh/);
-  pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'B', type: 'MP', qty: 2 });
+  pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'B', type: 'MTL', qty: 2 });
   let v = pt.view('u');
   assert.equal(v.ps[0].side, 'LONG'); assert.equal(v.ps[0].qty, 2); assert.equal(v.ps[0].avg, 1750.2);
   st.set('VN30F1M', { last: 1760, b: [[1760, 10]], a: [[1760.1, 5]] });
   v = pt.view('u');
   assert.ok(Math.abs(v.psUnreal - (1760 - 1750.2) * 2 * 100000) < 1e-6);
-  pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'MP', qty: 3 }); // đóng 2 Long + mở 1 Short
+  pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'MTL', qty: 3 }); // đóng 2 Long + mở 1 Short
   v = pt.view('u');
   assert.equal(v.ps[0].side, 'SHORT'); assert.equal(v.ps[0].qty, 1);
   assert.ok(Math.abs(pt.get('u').trades[0].pnl - (1760 - 1750.2) * 2 * 100000) < 1);
+});
+
+test('loại lệnh theo sàn: HOSE có MP/ATO/ATC, HNX có MOK/MAK/MTL, UPCOM chỉ LO; ATO/ATC khớp theo phiên', async () => {
+  const st = mkStore(); let sess = 'PRE_OPEN';
+  const pt = new PaperTrading(st, storage, quiet, { isOpen: () => sess === 'CONTINUOUS', session: () => sess });
+  await pt.init();
+  st.set('FPT', { ex: 'HOSE', ref: 100, ceil: 107, floor: 93, last: 100, open: 0, a: [[100.1, 500]], b: [[100, 500]] });
+  st.set('SHS', { ex: 'HNX', ref: 20, ceil: 22, floor: 18, last: 20, a: [], b: [[19.9, 500]] });
+  st.set('ABC', { ex: 'UPCOM', ref: 10, ceil: 11.5, floor: 8.5, last: 10, a: [[10.1, 500]], b: [] });
+  assert.throws(() => pt.place('u', { sym: 'ABC', side: 'B', type: 'MP', qty: 100 }), /UPCOM không có lệnh MP/);
+  assert.throws(() => pt.place('u', { sym: 'SHS', side: 'B', type: 'ATO', qty: 100 }), /HNX không có lệnh ATO/);
+  const ato = pt.place('u', { sym: 'FPT', side: 'B', type: 'ATO', qty: 100 });
+  assert.equal(ato.status, 'PENDING'); assert.equal(ato.price, 107); // giữ tiền theo giá trần
+  sess = 'CONTINUOUS'; st.set('FPT', { open: 100.5, last: 100.5 }); pt.auctionCheck();
+  assert.equal(ato.status, 'FILLED'); assert.equal(ato.avgFill, 100.5); // khớp giá mở cửa
+  // HNX: MOK không có đối ứng => huỷ; MTL không có đối ứng => chuyển LO giá khớp gần nhất
+  const mok = pt.place('u', { sym: 'SHS', side: 'B', type: 'MOK', qty: 100 });
+  assert.equal(mok.status, 'CANCELLED');
+  const mtl = pt.place('u', { sym: 'SHS', side: 'B', type: 'MTL', qty: 100 });
+  assert.equal(mtl.type, 'LO'); assert.equal(mtl.price, 20); assert.equal(mtl.status, 'PENDING');
+  // ATC khớp giá đóng cửa sau 14:45
+  const atc = pt.place('u', { sym: 'FPT', side: 'B', type: 'ATC', qty: 100 });
+  sess = 'PUT_THROUGH'; st.set('FPT', { last: 101 }); pt.auctionCheck();
+  assert.equal(atc.status, 'FILLED'); assert.equal(atc.avgFill, 101);
+});
+
+test('lệnh điều kiện: dừng mua, chốt lời/cắt lỗ, trailing stop; GTD; xin cấp lại vốn chờ duyệt', async () => {
+  const st = mkStore();
+  const pt = new PaperTrading(st, storage, quiet, { isOpen: () => true, session: () => 'CONTINUOUS' });
+  await pt.init();
+  st.set('HPG', { ex: 'HOSE', ref: 20, ceil: 21.4, floor: 18.6, last: 20, a: [[20.05, 9e5]], b: [[20, 9e5]] });
+  assert.throws(() => pt.place('u', { sym: 'HPG', side: 'B', type: 'STOP', trigger: 19.5, qty: 100 }), /phải cao hơn/);
+  const stop = pt.place('u', { sym: 'HPG', side: 'B', type: 'STOP', trigger: 20.5, subType: 'MP', qty: 1000 });
+  assert.equal(stop.status, 'WAITING');
+  st.set('HPG', { last: 20.3, a: [[20.35, 9e5]], b: [[20.3, 9e5]] }); assert.equal(stop.status, 'WAITING');
+  st.set('HPG', { last: 20.5, a: [[20.55, 9e5]], b: [[20.5, 9e5]] });
+  assert.equal(stop.status, 'TRIGGERED');
+  assert.equal(pt.get('u').orders.find((o) => o.id === stop.child).avgFill, 20.55);
+  // T+2 đã về để thử lệnh bán điều kiện
+  pt.get('u').stocks.HPG.lots[0].day = '2020-01-01';
+  const tpsl = pt.place('u', { sym: 'HPG', side: 'S', type: 'TPSL', tp: 21, sl: 20, qty: 500 });
+  const gtd = addTradingDays(new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10), 5);
+  const trail = pt.place('u', { sym: 'HPG', side: 'S', type: 'TRAIL', trail: 0.4, qty: 500, validUntil: gtd }).id;
+  assert.ok(/GTD|30 ngày/.test((() => { try { pt.place('u', { sym: 'HPG', side: 'S', type: 'TRAIL', trail: 0.4, qty: 100, validUntil: '2099-01-01' }); } catch (e) { return e.message; } })()));
+  st.set('HPG', { last: 20.9, b: [[20.9, 9e5]] }); // đỉnh 20.9
+  st.set('HPG', { last: 21.0, b: [[21.0, 9e5]] }); // chạm TP => bán 500
+  assert.equal(tpsl.status, 'TRIGGERED');
+  st.set('HPG', { last: 20.6, b: [[20.6, 9e5]] }); // cách đỉnh 21.0 đúng 0.4 => trailing kích hoạt
+  assert.equal(pt.get('u').orders.find((o) => o.id === trail).status, 'TRIGGERED');
+  assert.equal(pt.view('u').stocks.length, 0);
+  // xin cấp lại vốn
+  pt.requestReset('u', 500e6, 'thử lại');
+  assert.throws(() => pt.requestReset('u', 1e9), /đang chờ duyệt/);
+  assert.equal(pt.resetRequests()[0].status, 'PENDING');
+  await pt.resolveReset('u', true, 'admin');
+  const v = pt.view('u'); assert.equal(v.capital, 500e6); assert.equal(v.cash, 500e6); assert.equal(v.resetReq.status, 'APPROVED');
 });

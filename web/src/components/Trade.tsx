@@ -8,7 +8,8 @@ import { loadSymbols } from './SymbolSearch';
 import { StockDetail } from './StockDetail';
 
 // ---------- kiểu dữ liệu từ /api/paper
-interface Order { id: string; at: number; market: 'stock' | 'ps'; sym: string; side: 'B' | 'S'; type: 'LO' | 'MP'; price: number; qty: number; filled: number; avgFill: number; status: string; note: string }
+interface Order { id: string; at: number; market: 'stock' | 'ps'; sym: string; side: 'B' | 'S'; type: string; price: number; qty: number; filled: number; avgFill: number; status: string; note: string;
+  cond?: { kind: string; trigger?: number; limit?: number | null; tp?: number | null; sl?: number | null; trail?: number; pct?: boolean; peak?: number; sub?: string }; validUntil?: string | null; parent?: string | null }
 interface Trade { id: string; at: number; market: string; sym: string; side: 'B' | 'S'; qty: number; price: number; fee: number; tax: number; pnl: number }
 interface Pos { sym: string; ex: string; qty: number; avail: number; pending: number; avg: number; last: number; ref: number; value: number; cost: number; pnl: number; pnlPct: number; todayPnl: number; lots: { qty: number; day: string; availOn: string }[] }
 interface PsPos { sym: string; code: string; side: 'LONG' | 'SHORT'; qty: number; avg: number; last: number; pnl: number; margin: number }
@@ -18,6 +19,7 @@ interface Account {
   pnl: number; pnlPct: number; todayPnl: number; realized: number; fees: number; session: string; canMatch: boolean; resets: number; createdAt: number;
   rules: { feeBuy: number; feeSell: number; taxSell: number; psMult: number; psIM: number; psFee: number; psTax: number };
   stocks: Pos[]; ps: PsPos[]; orders: Order[]; orderHistory: Order[]; trades: Trade[]; ledger: Ledger[]; navHistory: { day: string; nav: number }[];
+  resetReq: { capital: number; note: string; at: number; status: string; by?: string; doneAt?: number } | null; orderTypes: Record<string, string[]>;
   stats: { trades: number; closed: number; wins: number; losses: number; winRate: number; avgWin: number; avgLoss: number; best: number; worst: number; maxDrawdown: number };
 }
 
@@ -29,12 +31,27 @@ const TZ = 'Asia/Ho_Chi_Minh';
 const tm = (t: number) => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: TZ });
 const dt = (t: number) => new Date(t).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: TZ });
 const tickOf = (ex: string, p: number) => (ex === 'PS' ? 0.1 : ex === 'HOSE' ? (p < 10 ? 0.01 : p < 50 ? 0.05 : 0.1) : 0.1);
-const STATUS: Record<string, [string, string]> = { PENDING: ['Chờ khớp', 'c-ref'], FILLED: ['Đã khớp', 'c-up'], CANCELLED: ['Đã huỷ', 'muted'], EXPIRED: ['Hết hiệu lực', 'muted'] };
+const STATUS: Record<string, [string, string]> = { PENDING: ['Chờ khớp', 'c-ref'], FILLED: ['Đã khớp', 'c-up'], CANCELLED: ['Đã huỷ', 'muted'], EXPIRED: ['Hết hiệu lực', 'muted'],
+  WAITING: ['Chờ kích hoạt', 'c-ref'], TRIGGERED: ['Đã kích hoạt', 'c-up'], REJECTED: ['Từ chối', 'c-down'] };
+// Giải thích loại lệnh (hiện khi rê chuột / chọn)
+const TYPE_HINT: Record<string, string> = {
+  LO: 'Lệnh giới hạn: mua/bán tại giá chỉ định hoặc tốt hơn, chờ khớp đến hết phiên (hoặc đến ngày GTD).',
+  ATO: 'Lệnh mở cửa: khớp tại giá mở cửa (phiên ATO 9:00–9:15). Chỉ đặt trước 9:15.',
+  ATC: 'Lệnh đóng cửa: khớp tại giá đóng cửa (phiên ATC 14:30–14:45). Chỉ đặt trước 14:45.',
+  MP: 'Lệnh thị trường (HOSE): khớp ngay tại giá đối ứng tốt nhất; phần chưa khớp chuyển thành LO.',
+  MOK: 'Khớp toàn bộ ngay hoặc huỷ (Match or Kill).',
+  MAK: 'Khớp ngay phần có thể, huỷ phần còn lại (Match and Kill).',
+  MTL: 'Thị trường chuyển giới hạn: khớp ngay giá tốt nhất, phần còn lại thành LO tại giá khớp gần nhất.',
+  STOP: 'Lệnh dừng: khi giá khớp chạm GIÁ KÍCH HOẠT thì tự đặt lệnh (LO tại giá đặt hoặc lệnh thị trường). Mua: kích hoạt khi giá tăng lên; Bán: khi giá giảm xuống.',
+  TPSL: 'Chốt lời / cắt lỗ (OCO): tự đóng vị thế khi giá chạm mức chốt lời HOẶC cắt lỗ, mức nào tới trước.',
+  TRAIL: 'Trailing stop: tự bán khi giá giảm từ đỉnh cao nhất (kể từ lúc đặt) một khoảng cho trước (điểm hoặc %). Phái sinh SHORT: mua khi giá tăng từ đáy.',
+};
+const COND = ['STOP', 'TPSL', 'TRAIL'];
 const KIND: Record<string, string> = { DEPOSIT: 'Nạp vốn', BUY: 'Mua CK', SELL: 'Bán CK', FEE: 'Phí', TAX: 'Thuế', PS_PNL: 'Lãi/lỗ PS' };
 const SESSION: Record<string, string> = { ATO: 'Phiên ATO', CONTINUOUS: 'Khớp lệnh liên tục', ATC: 'Phiên ATC', BREAK: 'Nghỉ trưa', PUT_THROUGH: 'Thoả thuận', PRE_OPEN: 'Chuẩn bị mở cửa', CLOSED: 'Đóng cửa' };
 
 /** Màn hình GIAO DỊCH GIẢ LẬP: đặt lệnh cơ sở & phái sinh trên tài khoản ảo (mặc định 1 tỷ), theo dõi danh mục, lãi/lỗ, biến động số dư */
-export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => void; onOpenChart: (s: string) => void }) {
+export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s: string[]) => void; onOpenChart: (s: string) => void; isAdmin?: boolean }) {
   const [acc, setAcc] = useState<Account | null>(null);
   const [err, setErr] = useState('');
   const [market, setMarket] = useState<'stock' | 'ps'>(() => (localStorage.getItem('tradeMarket') as any) || 'stock');
@@ -44,7 +61,7 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
   // chiều cao vùng bảng/biểu đồ: kéo thanh dưới đáy để chỉnh, lưu lại cho lần sau
   const [bookH, setBookH] = useState(() => Number(localStorage.getItem('tradeBookH')) || DEF_H);
   useEffect(() => { try { localStorage.setItem('tradeBookH', String(bookH)); } catch { /* */ } }, [bookH]);
-  const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: 'LO' | 'MP' }>) => void } | null>(null);
+  const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: string }>) => void } | null>(null);
 
   const load = () => api<Account>('/paper').then((a) => { setAcc(a); setErr(''); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); const t = setInterval(load, 3000); const off = feed.onPaper(() => load()); return () => { clearInterval(t); off(); }; }, []);
@@ -58,11 +75,18 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
     setMarket(m); setSym(s); if (fill) setTimeout(() => ticket.current?.fill(fill), 0);
   };
   if (!acc) return <div className="trade"><div className="muted" style={{ padding: 20 }}>{err || 'Đang tải tài khoản giả lập…'}</div></div>;
-  const pending = acc.orders.filter((o) => o.status === 'PENDING').length;
+  const pending = acc.orders.filter((o) => o.status === 'PENDING' || o.status === 'WAITING').length;
 
   return (
     <div className="trade">
-      <Summary acc={acc} onReset={async (cap) => { if (confirm(`Làm lại từ đầu với vốn ${vnd(cap)}đ? Toàn bộ danh mục, lệnh và lịch sử giả lập hiện tại sẽ bị xoá.`)) { setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap } })); } }} />
+      <Summary acc={acc} isAdmin={isAdmin} onReset={async (cap) => {
+        try {
+          if (isAdmin) { if (confirm(`Làm lại từ đầu với vốn ${vnd(cap)}đ? Toàn bộ danh mục, lệnh và lịch sử giả lập hiện tại sẽ bị xoá.`)) setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap } })); return; }
+          const note = prompt(`Gửi yêu cầu cấp lại vốn ${vnd(cap)}đ cho quản trị viên.\nKhi được duyệt, danh mục, lệnh và lịch sử hiện tại sẽ bị xoá.\n\nLý do (không bắt buộc):`, '');
+          if (note === null) return;
+          setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap, note } }));
+        } catch (e: any) { alert(e.message); }
+      }} onCancelReset={async () => setAcc(await api('/paper/reset', { method: 'DELETE' }))} />
       <div className="trade-main">
         <OrderTicket ref_={ticket} acc={acc} market={market} setMarket={setMarket} sym={sym} setSym={setSym} onDone={(a) => setAcc(a)} onOpenChart={onOpenChart} />
         <section className="trade-book card">
@@ -73,7 +97,7 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
           </div>
           <div className={`tb-body${tab === 'chart' ? ' tb-chart' : ''}`} style={{ height: bookH }}>
             {tab === 'pos' && <Positions acc={acc} onSell={(p) => pick(p.sym, 'stock', { side: 'S', qty: p.avail, price: p.last })} onBuy={(p) => pick(p.sym, 'stock', { side: 'B', price: p.last })} onChart={onOpenChart} />}
-            {tab === 'ps' && <PsPositions acc={acc} onClose={(p) => pick(p.sym, 'ps', { side: p.side === 'LONG' ? 'S' : 'B', qty: p.qty, type: 'MP' })} onChart={onOpenChart} />}
+            {tab === 'ps' && <PsPositions acc={acc} onClose={(p) => pick(p.sym, 'ps', { side: p.side === 'LONG' ? 'S' : 'B', qty: p.qty, type: 'MTL' })} onChart={onOpenChart} />}
             {tab === 'orders' && <Orders list={acc.orders} onCancel={async (o) => { try { setAcc(await api(`/paper/orders/${o.id}`, { method: 'DELETE' })); } catch (e: any) { alert(e.message); } }} />}
             {tab === 'hist' && <Orders list={acc.orderHistory} showDay />}
             {tab === 'trades' && <Trades list={acc.trades} />}
@@ -96,7 +120,7 @@ export function TradeView({ onSubs, onOpenChart }: { onSubs: (s: string[]) => vo
   );
 }
 
-function Summary({ acc, onReset }: { acc: Account; onReset: (cap: number) => void }) {
+function Summary({ acc, onReset, onCancelReset, isAdmin }: { acc: Account; onReset: (cap: number) => void; onCancelReset: () => void; isAdmin: boolean }) {
   const [cap, setCap] = useState(1e9);
   // Thu gọn: chỉ còn 1 dòng (NAV · lãi/lỗ · sức mua) để phần bên dưới có thêm chiều cao
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('tradeSumMini') === '1'; } catch { return false; } });
@@ -126,8 +150,12 @@ function Summary({ acc, onReset }: { acc: Account; onReset: (cap: number) => voi
           ● {SESSION[acc.session] || acc.session}{acc.canMatch ? ' — đang khớp lệnh' : ' — lệnh LO chờ phiên'}</span>
         {!mini && <div className="ts-reset">
           <select value={cap} onChange={(e) => setCap(+e.target.value)}>{[100e6, 500e6, 1e9, 2e9, 5e9, 10e9].map((v) => <option key={v} value={v}>{v >= 1e9 ? `${v / 1e9} tỷ` : `${v / 1e6} triệu`}</option>)}</select>
-          <button onClick={() => onReset(cap)} title="Xoá toàn bộ và bắt đầu lại với số vốn đã chọn">↺ Làm lại</button>
+          {acc.resetReq?.status === 'PENDING' && !isAdmin
+            ? <><span className="ts-req">⏳ Đang chờ duyệt cấp lại {vnd(acc.resetReq.capital)}đ</span><button onClick={onCancelReset}>Huỷ yêu cầu</button></>
+            : <button onClick={() => onReset(cap)} title={isAdmin ? 'Xoá toàn bộ và bắt đầu lại với số vốn đã chọn' : 'Gửi yêu cầu cấp lại vốn — quản trị viên duyệt mới được làm lại tài khoản'}>{isAdmin ? '↺ Làm lại' : '↺ Xin cấp lại vốn'}</button>}
         </div>}
+        {!mini && acc.resetReq && acc.resetReq.status !== 'PENDING' && acc.resetReq.doneAt && Date.now() - acc.resetReq.doneAt < 3 * 86400e3 && (
+          <span className={`ts-req ${acc.resetReq.status === 'APPROVED' ? 'ok' : 'no'}`}>{acc.resetReq.status === 'APPROVED' ? '✅ Yêu cầu cấp lại vốn đã được duyệt' : acc.resetReq.status === 'REJECTED' ? '❌ Yêu cầu cấp lại vốn bị từ chối' : ''}</span>)}
       </div>
       {!mini && <div className="ts-grid">{items.map(([k, v, t]) => <div key={k} title={t}><span>{k}</span>{v}</div>)}</div>}
     </section>
@@ -140,7 +168,8 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
 }) {
   const st = useStock(sym);
   const [side, setSide] = useState<'B' | 'S'>('B');
-  const [type, setType] = useState<'LO' | 'MP'>('LO');
+  const [type, setType] = useState<string>('LO');
+  const [cf, setCf] = useState({ trigger: '', subType: 'LO', tp: '', sl: '', trail: '', trailPct: false, gtd: '' });
   const [price, setPrice] = useState('');
   const [qty, setQty] = useState('');
   const [q, setQ] = useState(sym);
@@ -153,7 +182,11 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
   const r = acc.rules, ps = market === 'ps';
   const ex = st?.ex || (ps ? 'PS' : 'HOSE');
   const num = (v: unknown) => (typeof v === 'number' && v > 0 ? v : 0);
-  const p = type === 'MP' ? (side === 'B' ? num(st?.a?.[0]?.[0]) || num(st?.ceil) : num(st?.b?.[0]?.[0]) || num(st?.floor)) || num(st?.last) : Number(price) || 0;
+  const allowed = acc.orderTypes?.[ex] || ['LO'];
+  useEffect(() => { if (!allowed.includes(type) && !COND.includes(type)) setType('LO'); }, [ex]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isCond = COND.includes(type), priced = type === 'LO' || (type === 'STOP' && cf.subType === 'LO');
+  const mkt = (side === 'B' ? num(st?.a?.[0]?.[0]) || num(st?.ceil) : num(st?.b?.[0]?.[0]) || num(st?.floor)) || num(st?.last);
+  const p = priced ? Number(price) || 0 : type === 'STOP' ? Number(cf.trigger) || mkt : type === 'TPSL' ? Number(cf.tp || cf.sl) || mkt : mkt;
   const n = Number(qty) || 0;
   // giá mặc định = giá khớp gần nhất
   useEffect(() => { if (!price && st && (st.last || st.ref)) setPrice(String(st.last || st.ref)); }, [st?.s, !!st]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,13 +211,21 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
   const submit = async () => {
     setMsg({});
     if (!st) { setMsg({ err: 'Chọn mã hợp lệ' }); return; }
-    const txt = `${side === 'B' ? (ps ? 'MUA (LONG)' : 'MUA') : ps ? 'BÁN (SHORT)' : 'BÁN'} ${n.toLocaleString('vi-VN')} ${ps ? 'HĐ ' : ''}${sym} — ${type === 'MP' ? 'giá thị trường (MP)' : `giá ${price}`}\nGiá trị ≈ ${vnd(value)}đ, phí + thuế ≈ ${vnd(cost)}đ`;
+    const how = type === 'LO' ? `LO giá ${price}` : type === 'STOP' ? `lệnh dừng: kích hoạt khi giá ${side === 'B' ? '≥' : '≤'} ${cf.trigger} → ${cf.subType === 'MP' ? 'lệnh thị trường' : `LO giá ${price}`}`
+      : type === 'TPSL' ? `chốt lời ${cf.tp || '—'} / cắt lỗ ${cf.sl || '—'}` : type === 'TRAIL' ? `trailing stop ${cf.trail}${cf.trailPct ? '%' : ' điểm'}` : `${type} (${TYPE_HINT[type]?.split(':')[0]})`;
+    const txt = `${side === 'B' ? (ps ? 'MUA (LONG)' : 'MUA') : ps ? 'BÁN (SHORT)' : 'BÁN'} ${n.toLocaleString('vi-VN')} ${ps ? 'HĐ ' : ''}${sym} — ${how}${cf.gtd ? `\nHiệu lực đến ${cf.gtd.split('-').reverse().join('/')}` : ''}\nGiá trị ≈ ${vnd(value)}đ, phí + thuế ≈ ${vnd(cost)}đ`;
     if (!confirm(`Xác nhận đặt lệnh giả lập:\n${txt}`)) return;
     setBusy(true);
     try {
-      const res = await api<{ order: Order; account: Account }>('/paper/orders', { method: 'POST', body: { market, sym, side, type, price: Number(price), qty: n } });
+      const body: Record<string, unknown> = { market, sym, side, type, price: Number(price), qty: n, validUntil: cf.gtd || undefined };
+      if (type === 'STOP') Object.assign(body, { trigger: Number(cf.trigger), subType: cf.subType });
+      if (type === 'TPSL') Object.assign(body, { tp: Number(cf.tp) || null, sl: Number(cf.sl) || null });
+      if (type === 'TRAIL') Object.assign(body, { trail: Number(cf.trail), trailPct: cf.trailPct });
+      const res = await api<{ order: Order; account: Account }>('/paper/orders', { method: 'POST', body });
       onDone(res.account);
-      setMsg({ ok: res.order.status === 'FILLED' ? `✅ Đã khớp ${n.toLocaleString('vi-VN')} ${sym} giá ${res.order.avgFill}` : `🕓 Lệnh đã vào sổ, chờ khớp (${acc.canMatch ? 'giá chưa chạm' : 'ngoài giờ giao dịch'})` });
+      const o = res.order;
+      setMsg({ ok: o.status === 'FILLED' ? `✅ Đã khớp ${n.toLocaleString('vi-VN')} ${sym} giá ${o.avgFill}` : o.status === 'WAITING' ? '🎯 Lệnh điều kiện đã lưu — chờ giá chạm điều kiện để kích hoạt'
+        : o.status === 'CANCELLED' ? `⚠ ${o.note}` : `🕓 Lệnh đã vào sổ, chờ khớp${o.note ? ` · ${o.note}` : ''} (${type === 'ATO' ? 'khớp giá mở cửa' : type === 'ATC' ? 'khớp giá đóng cửa' : acc.canMatch ? 'giá chưa chạm' : 'ngoài giờ giao dịch'})` });
       setQty('');
     } catch (e: any) { setMsg({ err: e.message }); }
     setBusy(false);
@@ -230,20 +271,44 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
       </div>
       <div className="tk-row">
         <label>Loại lệnh</label>
-        <div className="tk-seg">{(['LO', 'MP'] as const).map((t) => <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)} title={t === 'LO' ? 'Lệnh giới hạn' : 'Lệnh thị trường: khớp ngay tại giá tốt nhất'}>{t}</button>)}</div>
+        <div className="tk-types">{allowed.map((t) => <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)} title={TYPE_HINT[t]}>{t}</button>)}</div>
       </div>
       <div className="tk-row">
-        <label>Giá {ps ? '(điểm)' : '(x1000đ)'}</label>
-        <div className="tk-num"><button onClick={() => bump(-1)} disabled={type === 'MP'}>−</button>
-          <input value={type === 'MP' ? 'MP' : price} disabled={type === 'MP'} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} inputMode="decimal" />
-          <button onClick={() => bump(1)} disabled={type === 'MP'}>+</button></div>
+        <label>Lệnh điều kiện</label>
+        <div className="tk-types cond">{COND.map((t) => <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)} title={TYPE_HINT[t]}>{t === 'STOP' ? 'Dừng' : t === 'TPSL' ? 'TP / SL' : 'Trailing'}</button>)}</div>
       </div>
+      <div className="tk-hint">{TYPE_HINT[type]}</div>
+      {type === 'STOP' && <>
+        <div className="tk-row"><label>Giá kích hoạt</label><input className="tk-in" value={cf.trigger} onChange={(e) => { const v = e.target.value.replace(',', '.'); setCf({ ...cf, trigger: v }); if (Number(v) > 0) setPrice(v); }} placeholder={side === 'B' ? `> ${fmtPrice(st?.last)}` : `< ${fmtPrice(st?.last)}`} inputMode="decimal" /></div>
+        <div className="tk-row"><label>Khi kích hoạt</label><div className="tk-seg">{(['LO', 'MP'] as const).map((t) => <button key={t} className={cf.subType === t ? 'on' : ''} onClick={() => setCf({ ...cf, subType: t })}>{t === 'LO' ? 'Đặt LO' : 'Lệnh thị trường'}</button>)}</div></div>
+      </>}
+      {type === 'TPSL' && <>
+        <div className="tk-row"><label>Giá chốt lời</label><input className="tk-in" value={cf.tp} onChange={(e) => setCf({ ...cf, tp: e.target.value.replace(',', '.') })} placeholder={side === 'S' ? 'cao hơn giá hiện tại' : 'thấp hơn giá hiện tại'} inputMode="decimal" /></div>
+        <div className="tk-row"><label>Giá cắt lỗ</label><input className="tk-in" value={cf.sl} onChange={(e) => setCf({ ...cf, sl: e.target.value.replace(',', '.') })} placeholder={side === 'S' ? 'thấp hơn giá hiện tại' : 'cao hơn giá hiện tại'} inputMode="decimal" /></div>
+      </>}
+      {type === 'TRAIL' && (
+        <div className="tk-row"><label>Khoảng trượt</label><div className="tk-trail"><input className="tk-in" value={cf.trail} onChange={(e) => setCf({ ...cf, trail: e.target.value.replace(',', '.') })} placeholder={cf.trailPct ? 'VD 3' : ps ? 'VD 5' : 'VD 1.5'} inputMode="decimal" />
+          <div className="tk-seg">{[false, true].map((v) => <button key={String(v)} className={cf.trailPct === v ? 'on' : ''} onClick={() => setCf({ ...cf, trailPct: v })}>{v ? '%' : ps ? 'điểm' : 'giá'}</button>)}</div></div></div>
+      )}
+      {(priced || type === 'LO') && (
+        <div className="tk-row">
+          <label>{type === 'STOP' ? 'Giá đặt LO' : 'Giá'} {ps ? '(điểm)' : '(x1000đ)'}</label>
+          <div className="tk-num"><button onClick={() => bump(-1)}>−</button>
+            <input value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} inputMode="decimal" />
+            <button onClick={() => bump(1)}>+</button></div>
+        </div>
+      )}
+      {!priced && !isCond && <div className="tk-row"><label>Giá</label><b className="tk-mk">{type}{type === 'ATO' ? ' · giá mở cửa' : type === 'ATC' ? ' · giá đóng cửa' : ' · giá thị trường'}</b></div>}
       <div className="tk-row">
         <label>Khối lượng {ps ? '(HĐ)' : '(CP)'}</label>
         <div className="tk-num"><button onClick={() => setQty(String(Math.max(0, n - lot)))}>−</button>
           <input value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={ps ? '1' : '100'} />
           <button onClick={() => setQty(String(n + lot))}>+</button></div>
       </div>
+      {(type === 'LO' || isCond) && (
+        <div className="tk-row"><label title="GTD: lệnh có hiệu lực nhiều ngày (tối đa 30 ngày làm việc). Để trống = trong ngày">Hiệu lực đến</label>
+          <input className="tk-in" type="date" value={cf.gtd} min={new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)} onChange={(e) => setCf({ ...cf, gtd: e.target.value })} /></div>
+      )}
       <div className="tk-pct">{[0.25, 0.5, 0.75, 1].map((k) => <button key={k} onClick={() => setPct(k)}>{k * 100}%</button>)}
         <span className="muted">Tối đa: <b className="clickable" onClick={() => setPct(1)}>{maxQty.toLocaleString('vi-VN')}</b></span></div>
       <dl className="tk-info">
@@ -255,7 +320,7 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
         <dt>Phí + thuế (ước)</dt><dd>{vnd(cost)}</dd>
       </dl>
       <button className={`tk-submit ${side === 'B' ? 'buy' : 'sell'}`} disabled={busy || !n || !p} onClick={submit}>
-        {busy ? 'Đang gửi…' : `${side === 'B' ? (ps ? 'ĐẶT LỆNH LONG' : 'ĐẶT LỆNH MUA') : ps ? 'ĐẶT LỆNH SHORT' : 'ĐẶT LỆNH BÁN'} ${sym}`}</button>
+        {busy ? 'Đang gửi…' : `${isCond ? 'ĐẶT LỆNH ĐIỀU KIỆN ' : ''}${side === 'B' ? (ps ? 'LONG' : 'MUA') : ps ? 'SHORT' : 'BÁN'} ${sym}${!isCond && type !== 'LO' ? ` · ${type}` : ''}`}</button>
       {msg.err && <div className="tk-msg bad">{msg.err}</div>}
       {msg.ok && <div className="tk-msg good">{msg.ok}</div>}
       <div className="muted note">{ps
@@ -302,7 +367,7 @@ function PsPositions({ acc, onClose, onChart }: { acc: Account; onClose: (p: PsP
             <td><span className={`tag ${p.side === 'LONG' ? 'buy' : 'sell'}`}>{p.side}</span></td>
             <td>{p.qty}</td><td>{p.avg.toFixed(1)}</td><td>{p.last.toFixed(1)}</td>
             <td className={pc(d)}>{sgn(d)}{d.toFixed(1)}</td><td className={pc(p.pnl)}>{sgn(p.pnl)}{vnd(p.pnl)}</td><td>{vnd(p.margin)}</td>
-            <td className="row-act"><button className="sell-s" onClick={() => onClose(p)} title="Điền lệnh đóng vị thế (MP) vào phiếu lệnh">Đóng vị thế</button></td>
+            <td className="row-act"><button className="sell-s" onClick={() => onClose(p)} title="Điền lệnh đóng vị thế (MTL — thị trường) vào phiếu lệnh">Đóng vị thế</button></td>
           </tr>
         );
       })}</tbody>
@@ -321,14 +386,22 @@ function Orders({ list, onCancel, showDay }: { list: Order[]; onCancel?: (o: Ord
           <tr key={o.id}>
             <td>{showDay ? dt(o.at) : tm(o.at)}</td><td><b>{o.sym}</b></td>
             <td className={o.side === 'B' ? 'c-up' : 'c-down'}>{o.side === 'B' ? (o.market === 'ps' ? 'Long' : 'Mua') : o.market === 'ps' ? 'Short' : 'Bán'}</td>
-            <td>{o.type}</td><td>{o.type === 'MP' ? 'MP' : o.price}</td><td>{o.qty.toLocaleString('vi-VN')}</td><td>{o.filled.toLocaleString('vi-VN')}</td>
+            <td title={TYPE_HINT[o.type]}>{o.type}{o.validUntil ? ' · GTD' : ''}</td><td title={o.note}>{condText(o)}</td><td>{o.qty.toLocaleString('vi-VN')}</td><td>{o.filled.toLocaleString('vi-VN')}</td>
             <td>{o.avgFill || ''}</td><td className={c} title={o.note}>{s}</td>
-            {onCancel && <td>{o.status === 'PENDING' && <button onClick={() => onCancel(o)}>Huỷ</button>}</td>}
+            {onCancel && <td>{(o.status === 'PENDING' || o.status === 'WAITING') && <button onClick={() => onCancel(o)}>Huỷ</button>}</td>}
           </tr>
         );
       })}</tbody>
     </table>
   );
+}
+
+function condText(o: Order) {
+  const c = o.cond;
+  if (!c) return ['LO'].includes(o.type) ? String(o.price) : o.type;
+  if (c.kind === 'STOP') return `KH ${o.side === 'B' ? '≥' : '≤'} ${c.trigger} → ${c.sub === 'LO' ? `LO ${c.limit}` : 'TT'}`;
+  if (c.kind === 'TPSL') return `TP ${c.tp ?? '—'} / SL ${c.sl ?? '—'}`;
+  return `Trượt ${c.trail}${c.pct ? '%' : ''} (đỉnh ${c.peak})`;
 }
 
 function Trades({ list }: { list: Trade[] }) {

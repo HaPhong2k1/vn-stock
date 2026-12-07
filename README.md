@@ -173,7 +173,7 @@ Kiến trúc provider tách riêng (`server/src/providers/`) để thay nguồn 
 - Mọi dữ liệu (API, giá realtime) yêu cầu đăng nhập. Tài khoản & phiên lưu trong database (Neon) => không mất khi deploy.
 - **Tài khoản quản trị đầu tiên**: đặt biến môi trường `ADMIN_PASSWORD` (và tuỳ chọn `ADMIN_USER`, mặc định `admin`) trên Render,
   hoặc để trống — người đầu tiên mở web sẽ thấy màn "Tạo tài khoản quản trị".
-- Người dùng tự **Đăng ký** ở màn đăng nhập → chờ quản trị viên **Duyệt** (đặt `AUTH_AUTO_APPROVE=1` để tự duyệt).
+- Người dùng tự **Đăng ký** (bắt buộc số điện thoại Việt Nam hợp lệ, không trùng) ở màn đăng nhập → chờ quản trị viên **Duyệt** (đặt `AUTH_AUTO_APPROVE=1` để tự duyệt).
 - Trang **👥 Quản trị**: số người đang online / số tab, ai dùng trong 24h, duyệt / khoá / mở / xoá, đổi vai trò, đặt lại mật khẩu,
   đăng xuất từ xa, và tình trạng server (CPU, độ trễ xử lý, RAM, số yêu cầu/phút).
 - Cảnh báo giá gắn với tài khoản (đăng nhập ở thiết bị nào cũng thấy).
@@ -182,7 +182,14 @@ Kiến trúc provider tách riêng (`server/src/providers/`) để thay nguồn 
 - Mỗi tài khoản có vốn ảo mặc định **1 tỷ đồng** (chọn 100 triệu – 10 tỷ, bấm "Làm lại" để bắt đầu lại). Không dùng tiền thật.
 - **Cơ sở**: lệnh LO / MP, lô 100, bước giá theo sàn, biên Trần/Sàn, phí 0,15% mỗi chiều + thuế bán 0,1%, cổ phiếu về T+2.
 - **Phái sinh VN30F**: Long/Short, 1 điểm = 100.000đ, ký quỹ 17%, phí 20.000đ/HĐ/chiều + thuế; đóng vị thế bằng lệnh ngược chiều.
-- Khớp theo giá thị trường realtime trong giờ giao dịch; lệnh chưa khớp hết hiệu lực cuối ngày.
+- **Loại lệnh theo sàn:** HOSE LO/ATO/ATC/MP · HNX LO/ATC/MOK/MAK/MTL · UPCOM LO · Phái sinh LO/ATO/ATC/MOK/MAK/MTL.
+  **Lệnh điều kiện:** Dừng (Stop, kích hoạt LO hoặc lệnh thị trường), Chốt lời/Cắt lỗ (OCO), Trailing stop (điểm hoặc %); GTD hiệu lực tới 30 ngày.
+- Khớp theo giá thị trường realtime trong giờ giao dịch; ATO khớp giá mở cửa, ATC khớp giá đóng cửa; lệnh chưa khớp hết hiệu lực cuối ngày (trừ GTD).
+- **Cấp lại vốn** (làm lại tài khoản): người dùng gửi yêu cầu → quản trị viên duyệt ở trang 👥 Quản trị.
 - Màn hình: tổng quan tài sản (NAV, lãi/lỗ, sức mua, ký quỹ), phiếu lệnh có bảng giá 3 bước, danh mục, vị thế PS, sổ lệnh (huỷ lệnh),
   lịch sử khớp, **biến động số dư**, **hiệu quả** (đường NAV, tỷ lệ thắng, lãi/lỗ TB, MDD) và **xếp hạng** người chơi.
 - Dữ liệu lưu trong database (bảng `paper_accounts`). Biến `PAPER_ALWAYS_OPEN=1` chỉ dùng để thử nghiệm ngoài giờ.
+
+## Watchlist & nhóm ngành (Bảng giá)
+- **★ Danh mục ▾**: tạo nhiều danh mục, đổi tên, xoá; ô "＋ Thêm mã" nhập nhiều mã cùng lúc; nút ★ trên từng dòng thêm/bớt mã. Lưu theo tài khoản (mọi thiết bị).
+- **🏭 Ngành ▾**: 19 nhóm ngành có sẵn (Ngân hàng, Chứng khoán, Bất động sản, Thép, Dầu khí…), nút ⧉ sao chép thành danh mục riêng để tự chỉnh.

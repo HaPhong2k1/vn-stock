@@ -17,12 +17,25 @@ import { IndicatorDialog, type BuiltIn } from './IndicatorDialog';
 import { DrawToolbar, DrawEditBar } from './DrawToolbar';
 import { SidePanel } from './SidePanel';
 import { EwPanel } from './EwPanel';
-import { ComboPanel, type ComboRes } from './ComboPanel';
+import { TrendPanel, TREND_LABEL, type TrendRes } from './TrendPanel';
+import { TM_DEFAULTS } from '../../../shared/trendma.js';
 import { computeEW, EW_DEFAULTS, type EwOptions, type EwResult } from '../../../shared/ewave.js';
 import { drawEW } from '../lib/ewDraw';
 import { getCandles, lastRes } from '../lib/candleCache';
 import { TimeMap, renderDrawing, hitDrawing, dragHandle, moveDrawing, makeDrawing, toolName, toolPts, hasText, canFill, canExtend, loadDrawings, saveDrawings, type DCtx, type Drawing, type Pt, type Tool } from '../lib/drawings';
 
+// Mặc định biểu đồ chỉ có nến (không chỉ báo) để mở nhanh, đỡ giật; người dùng tự bật khi cần.
+// Chạy 1 lần cho người dùng cũ: tắt các chỉ báo đã lưu, Sóng thần về thuật toán gốc, thu gọn khung chỉ báo dưới.
+const PLAIN_OV = { ma6: false, ma10: false, ma20: false, ma50: false, ma200: false, bb: false, signals: false };
+try {
+  if (localStorage.getItem('chartDefV') !== '2') {
+    const off = (k: string, extra: object = {}) => { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) localStorage.setItem(k, JSON.stringify({ ...v, enabled: false, ...extra })); };
+    localStorage.setItem('chartOv', JSON.stringify(PLAIN_OV)); localStorage.setItem('inds', '[]'); localStorage.setItem('oscH', '0');
+    off('smc'); off('fp'); off('emaCross'); off('ew', { mode: 'original' }); off('tm');
+    localStorage.removeItem('vfc'); localStorage.removeItem('vfcMini');
+    localStorage.setItem('chartDefV', '2');
+  }
+} catch { /* */ }
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return d; } };
 const saveLS = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* bỏ qua */ } };
 const SMC_OPTS: [keyof SmcSettings, string][] = [
@@ -40,30 +53,24 @@ const isDW = (r: string) => r === '1D' || r === '1W' || r === '1M';
 const STEP: Record<string, number> = { '1': 60, '5': 300, '15': 900, '1H': 3600 };
 // Khung có footprint (giây); khung Tuần không hỗ trợ
 const FP_TF: Record<string, number> = { '1': 60, '5': 300, '15': 900, '1H': 3600, '1D': 86400 };
-const COMBO_TF: Record<string, number> = { '1': 60, '5': 300, '15': 900, '1H': 3600 };
-/** Lệnh vẽ cho VN30F Combo: nhãn LONG/SHORT tại nến tín hiệu, kết quả lệnh đã đóng, SL/TP của tín hiệu gần nhất */
-function comboPrims(r: ComboRes, b: { time: number; high: number; low: number }[]) {
+/** Lệnh vẽ cho chỉ báo "Theo xu hướng MA": nhãn LONG/SHORT khi vào, kết quả khi thoát, dừng lỗ của lệnh đang mở */
+function trendPrims(r: TrendRes, b: { time: number; high: number; low: number }[]) {
   const idx = (t: number) => { let lo = 0, hi = b.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (b[m].time < t) lo = m + 1; else if (b[m].time > t) hi = m - 1; else return m; } return -1; };
   const labels: any[] = [], lines: any[] = [];
-  const G = '#00E676', Rd = '#FF1744', B = '#00B0FF';
-  for (const t of r.trades) {
-    const i = idx(t.time); if (i < 0) continue;
-    const si = Math.max(0, i - 1); // tín hiệu ở nến trước nến vào lệnh
-    labels.push({ x: si, y: t.side > 0 ? b[si].low : b[si].high, text: t.side > 0 ? 'LONG' : 'SHORT', color: '#FFFFFF', bg: t.side > 0 ? G : Rd, bgT: 10, style: t.side > 0 ? 'up' : 'down', size: 'small' });
-    const j = idx(t.exitTime);
-    if (j >= 0 && t.exit !== 'mở') labels.push({ x: j, y: t.side > 0 ? b[j].high : b[j].low, text: `${t.pts > 0 ? '+' : ''}${t.pts.toFixed(1)}`, color: t.pts > 0 ? G : Rd, style: t.side > 0 ? 'down' : 'up', bg: '#000000', bgT: 60, size: 'tiny' });
+  const G = '#00E676', Rd = '#FF1744';
+  for (const m of r.marks) {
+    const i = idx(m.time); if (i < 0) continue;
+    if (m.type === 'entry') labels.push({ x: i, y: m.side > 0 ? b[i].low : b[i].high, text: m.side > 0 ? 'LONG' : 'SHORT', color: '#FFFFFF', bg: m.side > 0 ? G : Rd, bgT: 10, style: m.side > 0 ? 'up' : 'down', size: 'small' });
+    else if (m.type === 'exit') labels.push({ x: i, y: m.side > 0 ? b[i].high : b[i].low, text: `${(m.pts ?? 0) > 0 ? '+' : ''}${(m.pts ?? 0).toFixed(1)}`, color: (m.pts ?? 0) > 0 ? G : Rd, style: m.side > 0 ? 'down' : 'up', bg: '#000000', bgT: 60, size: 'tiny' });
+    else labels.push({ x: i, y: m.side > 0 ? b[i].low : b[i].high, text: 'CHỜ', color: '#f0b90b', style: m.side > 0 ? 'up' : 'down', size: 'tiny' });
   }
-  const last = r.signals[r.signals.length - 1];
-  if (last) {
-    const i = idx(last.time);
-    if (i >= 0 && b.length - 1 - i <= 60) {
-      const x2 = Math.max(b.length - 1, i + 8) + 3; // trong vùng nhìn thấy (biểu đồ chừa ~5 nến bên phải)
-      const ln = (y: number, c: string, txt: string, dash = 'dashed') => {
-        lines.push({ x1: i, y1: y, x2, y2: y, color: c, width: 1.5, style: dash, t: 0 });
-        labels.push({ x: i + 1, y, text: `${txt} ${y.toFixed(1)}`, color: c, style: 'down', bg: '#000000', bgT: 35, size: 'tiny' });
-      };
-      ln(last.entry, '#FFFFFF', 'Vào', 'solid'); ln(last.sl, Rd, 'SL');
-      last.tps.forEach((v, k) => ln(v, last.side > 0 ? G : B, `TP${k + 1}`));
+  const st = r.state;
+  if (st.pos && st.entryTime) {
+    const i = idx(st.entryTime);
+    if (i >= 0) {
+      const x2 = b.length - 1 + 3;
+      const ln = (y: number, c: string, txt: string, dash = 'dashed') => { lines.push({ x1: i, y1: y, x2, y2: y, color: c, width: 1.5, style: dash, t: 0 }); labels.push({ x: i + 1, y, text: `${txt} ${y.toFixed(1)}`, color: c, style: 'down', bg: '#000000', bgT: 35, size: 'tiny' }); };
+      ln(st.entry!, '#FFFFFF', 'Vào', 'solid'); if (st.stop) ln(st.stop, Rd, 'Dừng lỗ');
     }
   }
   return { labels, lines, boxes: [] };
@@ -141,7 +148,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   }, [search]);
   const [res, setRes] = useState<string>(() => (RES.some(([k]) => k === lastRes()) ? lastRes() : '1D'));
   useEffect(() => { try { localStorage.setItem('chartRes', res); } catch { /* */ } }, [res]);
-  const [ov, setOv] = useState(() => load('chartOv', { ma6: false, ma10: false, ma20: true, ma50: true, ma200: false, bb: false, signals: true }));
+  const [ov, setOv] = useState(() => load('chartOv', PLAIN_OV));
   useEffect(() => saveLS('chartOv', ov), [ov]);
   const [osc, setOsc] = useState<string>(() => { try { return localStorage.getItem('osc') || 'rsi'; } catch { return 'rsi'; } });
   useEffect(() => { try { localStorage.setItem('osc', osc); } catch { /* */ } }, [osc]);
@@ -159,7 +166,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const hoverIdx = useRef<number | null>(null);
   const lgStore = useMemo(() => { let v = 0; const ls = new Set<() => void>(); return { get: () => v, sub: (f: () => void) => { ls.add(f); return () => ls.delete(f); }, bump: () => { v++; ls.forEach((f) => f()); } }; }, []);
   // Kích thước kéo giãn được: chiều cao khung dao động, bề rộng bảng phụ
-  const [oscH, setOscH] = useState(() => { try { return +(localStorage.getItem('oscH') || 0) || 140; } catch { return 140; } });
+  const [oscH, setOscH] = useState(() => { try { const v = localStorage.getItem('oscH'); return v === null ? 0 : +v || 0; } catch { return 0; } });
   useEffect(() => { try { localStorage.setItem('oscH', String(oscH)); } catch { /* */ } }, [oscH]);
   const [sideW, setSideW] = useState(() => { try { return +(localStorage.getItem('sideW') || 0) || 290; } catch { return 290; } });
   useEffect(() => { try { localStorage.setItem('sideW', String(sideW)); } catch { /* */ } }, [sideW]);
@@ -217,13 +224,13 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   useEffect(() => saveLS('ew', ewS), [ewS]);
   const [ewOpen, setEwOpen] = useState(false);
   const [ewRes, setEwRes] = useState<EwResult | null>(null);
-  // ---- VN30F Combo (footprint + dư mua/bán + MA10/MA20 + Sóng thần) — chỉ cho phái sinh, khung phút
-  const [vfc, setVfc] = useState(() => load('vfc', { enabled: false, days: 20, domPct: 60, depthPct: 60, useFootprint: true, useDepth: true, wave: 'block', exitAt: 'scale', tpMode: 'fib', slMode: 'swing', crossWithin: 3, feePts: 0.8 }));
-  useEffect(() => saveLS('vfc', vfc), [vfc]);
-  const [vfcOpen, setVfcOpen] = useState(false);
-  const [vfcRes, setVfcRes] = useState<(ComboRes & { wave?: string | null }) | null>(null);
-  const vfcRef = useRef<ComboRes | null>(null);
-  vfcRef.current = vfc.enabled ? vfcRes : null;
+  // ---- Chỉ báo "Theo xu hướng MA" — phái sinh, khung 5 phút (lọc theo xu hướng 4 giờ / ngày)
+  const [tmS, setTmS] = useState(() => ({ ...TM_DEFAULTS, enabled: false, days: 120, ...load('tm', {}) }));
+  useEffect(() => saveLS('tm', tmS), [tmS]);
+  const [tmOpen, setTmOpen] = useState(false);
+  const [tmRes, setTmRes] = useState<TrendRes | null>(null);
+  const tmRef = useRef<TrendRes | null>(null);
+  tmRef.current = tmS.enabled && res === '5' ? tmRes : null;
   const prevEw = useRef<EwResult | null>(null);
   const lastLegendAt = useRef(0);
   const legendFilled = useRef(false);
@@ -241,8 +248,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const [fpInfo, setFpInfo] = useState<{ n: number; est: number; days?: number; err?: string } | null>(null);
   const fpRaw = useRef<any>(null);
   const fpZoomed = useRef(false);
-  const opts = useRef({ ov, osc, smcS, ema, bt, fpS, res, st, inds, chartType, ewS, sym });
-  opts.current = { ov, osc, smcS, ema, bt, fpS, res, st, inds, chartType, ewS, sym };
+  const oscVis = oscH >= 40; // khung chỉ báo dưới đang thu gọn => không tính cho nhẹ
+  const opts = useRef({ ov, osc, smcS, ema, bt, fpS, res, st, inds, chartType, ewS, sym, oscVis });
+  opts.current = { ov, osc, smcS, ema, bt, fpS, res, st, inds, chartType, ewS, sym, oscVis };
   const drawRef = useRef({ drawings, hideDraw, selId, tool, lockAll, magnet, keepTool, drawColor });
   drawRef.current = { drawings, hideDraw, selId, tool, lockAll, magnet, keepTool, drawColor };
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -259,8 +267,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     drawOverlay(overlay.current, x.chart, x.candle, d.smc, opts.current.smcS, d.idx, d.fill, dark);
     if (d.fp) drawFootprint(overlay.current, x.chart, x.candle, d.fp, d.idx, dark);
     if (d.ew) drawEW(overlay.current, x.chart, x.candle, d.ew, dark);
-    const cr = vfcRef.current;
-    if (cr && bars.current.length) drawEW(overlay.current, x.chart, x.candle, comboPrims(cr, bars.current) as any, dark);
+    const tr = tmRef.current;
+    if (tr && bars.current.length) drawEW(overlay.current, x.chart, x.candle, trendPrims(tr, bars.current) as any, dark);
     // ---- hình vẽ
     const cv = drawCv.current;
     if (cv) {
@@ -398,7 +406,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     }
     // ---- Khung dưới (dao động)
     const oscDef = IND_BY_ID[osc];
-    const oscR: IndResult | null = oscDef && oscDef.group === 'osc' && b.length > 1 ? oscDef.compute(b) : null;
+    const oscR: IndResult | null = opts.current.oscVis && oscDef && oscDef.group === 'osc' && b.length > 1 ? oscDef.compute(b) : null;
     x.oscL.forEach((se: any, k: number) => {
       const l = oscR?.lines[k];
       se.applyOptions({ color: l?.color || '#888', lineWidth: l?.width || 1, visible: !!l });
@@ -502,7 +510,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     c.applyOptions({ watermark: { visible: true, text: `${sym}, ${RES_SHORT[res]}`, fontSize: 72, fontStyle: '600', color: dk ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)', horzAlign: 'center', vertAlign: 'center' } });
   }, [sym, res]);
   redrawRef.current = redraw;
-  useEffect(() => { render(); }, [ov, osc, smcS, ema, bt, fpS, inds, chartType, ewS, render]);
+  useEffect(() => { render(); }, [ov, osc, smcS, ema, bt, fpS, inds, chartType, ewS, oscVis, render]);
   // Bật Sóng thần: nới khung nhìn sang phải để thấy vùng MUA/BÁN và mục tiêu
   useEffect(() => {
     const x = s.current, n = bars.current.length;
@@ -510,18 +518,18 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     const r = x.chart.timeScale().getVisibleLogicalRange();
     if (r && r.to < n + rightPad() - 2) { const nr = { from: r.from, to: n + rightPad() }; x.chart.timeScale().setVisibleLogicalRange(nr); x.chart2.timeScale().setVisibleLogicalRange(nr); }
   }, [ewS.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  // VN30F Combo: tải tín hiệu + kiểm định từ server (15 giây/lần)
-  const comboTf = COMBO_TF[res];
+  // Theo xu hướng MA: tải tín hiệu + kiểm định từ server (20 giây/lần) — chỉ khung 5 phút
+  const tmOn = tmS.enabled && st?.ex === 'PS' && res === '5';
   useEffect(() => {
-    if (!vfc.enabled || st?.ex !== 'PS' || !comboTf) { setVfcRes(null); return; }
+    if (!tmOn) { setTmRes(null); return; }
     let dead = false;
-    const { enabled: _e, days, ...opts } = vfc;
-    const load = () => api<ComboRes>(`/vn30f/combo?symbol=${sym}&tf=${comboTf}&days=${days}&opts=${encodeURIComponent(JSON.stringify(opts))}`)
-      .then((r) => { if (!dead) { setVfcRes(r); requestAnimationFrame(() => redrawRef.current()); } }).catch(() => {});
-    load();
-    const t = setInterval(load, 15_000);
+    const { enabled: _e, days, ...opts } = tmS;
+    const get = () => api<TrendRes>(`/vn30f/trendma?symbol=${sym}&days=${days}&opts=${encodeURIComponent(JSON.stringify(opts))}`)
+      .then((r) => { if (!dead) { setTmRes(r); requestAnimationFrame(() => redrawRef.current()); } }).catch(() => {});
+    get();
+    const t = setInterval(get, 20_000);
     return () => { dead = true; clearInterval(t); };
-  }, [sym, comboTf, st?.ex, JSON.stringify(vfc)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sym, tmOn, JSON.stringify(tmS)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sóng thần cần nến Ngày & Tuần (xu hướng đa khung) — tải khi bật, làm mới mỗi phút
   useEffect(() => {
     if (!ewS.enabled) return;
@@ -770,7 +778,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
 
   /** Khôi phục bộ chỉ báo mặc định */
   const resetIndicators = () => {
-    setOv({ ma6: false, ma10: false, ma20: true, ma50: true, ma200: false, bb: false, signals: true });
+    setOv(PLAIN_OV); setTmS({ ...tmS, enabled: false });
     setInds([]); setOsc('rsi'); setSmcS({ ...smcS, enabled: false }); setEwS({ ...ewS, enabled: false }); setFpS({ ...fpS, enabled: false }); setEma({ ...ema, enabled: false, showBt: false });
   };
   const builtins: BuiltIn[] = [
@@ -942,9 +950,9 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         <button className={ewS.enabled ? 'on' : ''} onClick={() => setEwS({ ...ewS, enabled: !ewS.enabled })} title="Elliott Wave Analyzer Pro: nhận dạng sóng Elliott, vùng mua/bán, mục tiêu">🌊 Sóng thần</button>
         <button className="gear" onClick={() => setEwOpen((v) => !v)} title="Cài đặt Sóng thần">⚙</button>
         {st?.ex === 'PS' && <>
-          <button className={vfc.enabled ? 'on' : ''} disabled={!comboTf} title={comboTf ? 'VN30F Combo: footprint + dư mua/bán + MA10/MA20 + Sóng thần — tín hiệu LONG/SHORT, SL/TP Fibonacci, kiểm định' : 'Chỉ dùng ở khung phút (1, 5, 15 phút, 1 giờ)'}
-            onClick={() => setVfc({ ...vfc, enabled: !vfc.enabled })}>⚡ VN30F Combo</button>
-          <button className="gear" onClick={() => setVfcOpen((v) => !v)} title="Cài đặt VN30F Combo">⚙</button>
+          <button className={tmS.enabled ? 'on' : ''} title={res === '5' ? 'Theo xu hướng MA: vào lệnh khi giá 5 phút cắt MA20 CÙNG CHIỀU xu hướng khung lớn (4 giờ/Ngày), thoát khi cắt MA10; khung lớn không rõ xu hướng => CHỜ. Kèm kiểm định tỷ lệ thắng' : 'Chỉ báo dành cho khung 5 phút — bấm để chuyển sang 5 phút'}
+            onClick={() => { const on = !tmS.enabled; setTmS({ ...tmS, enabled: on }); if (on) { if (res !== '5') setRes('5'); setOv((o: any) => ({ ...o, ma10: true, ma20: true })); } }}>🧭 Theo xu hướng MA</button>
+          <button className="gear" onClick={() => setTmOpen((v) => !v)} title="Cài đặt Theo xu hướng MA">⚙</button>
         </>}
         <button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
           onClick={() => setFpS({ ...fpS, enabled: !fpS.enabled })}>👣 Footprint</button>
@@ -978,32 +986,29 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           </div>
         </div>
       )}
-      {vfcOpen && st?.ex === 'PS' && (
+      {tmOpen && st?.ex === 'PS' && (
         <div className="smc-panel">
           <div className="smc-grid">
-            <label><input type="checkbox" checked={vfc.useFootprint} onChange={(e) => setVfc({ ...vfc, useFootprint: e.target.checked })} /> Điều kiện footprint</label>
-            <label title="LONG: KL mua chủ động ≥ X% KL nến (và delta dương). SHORT: KL bán chủ động ≥ X%">Áp đảo ≥ <input type="number" min={50} max={90} step={5} value={vfc.domPct} onChange={(e) => setVfc({ ...vfc, domPct: +e.target.value })} /> %</label>
-            <label><input type="checkbox" checked={vfc.useDepth} onChange={(e) => setVfc({ ...vfc, useDepth: e.target.checked })} /> Điều kiện dư mua/bán</label>
-            <label title="LONG: dư mua ≥ X% tổng dư. SHORT: dư bán ≥ X%">Dư cùng chiều ≥ <input type="number" min={50} max={90} step={5} value={vfc.depthPct} onChange={(e) => setVfc({ ...vfc, depthPct: +e.target.value })} /> %</label>
-            <label title="MA10 cắt MA20 trong N nến gần nhất">Cắt MA trong <input type="number" min={1} max={10} value={vfc.crossWithin} onChange={(e) => setVfc({ ...vfc, crossWithin: Math.max(1, +e.target.value) })} /> nến</label>
-            <label>Sóng thần <select value={vfc.wave} onChange={(e) => setVfc({ ...vfc, wave: e.target.value })}>
-              <option value="block">Chặn lệnh ngược sóng (khuyên dùng)</option><option value="confirm">Bắt buộc cùng chiều sóng</option><option value="off">Không dùng</option></select></label>
-            <label>Chốt lời <select value={vfc.exitAt} onChange={(e) => setVfc({ ...vfc, exitAt: e.target.value })}>
-              <option value="scale">½ ở TP1, dời SL hoà vốn, ½ ở TP2 (khuyên dùng)</option><option value="tp1">Toàn bộ ở TP1</option><option value="tp2">Toàn bộ ở TP2</option></select></label>
-            <label>Mục tiêu <select value={vfc.tpMode} onChange={(e) => setVfc({ ...vfc, tpMode: e.target.value })}>
-              <option value="fib">Fibonacci 0,618 / 1 / 1,618 sóng gần nhất</option><option value="wave">Theo Sóng thần (nếu cùng chiều)</option></select></label>
-            <label>Dừng lỗ <select value={vfc.slMode} onChange={(e) => setVfc({ ...vfc, slMode: e.target.value })}>
-              <option value="swing">Dưới đáy/trên đỉnh 10 nến</option><option value="atr">1,5 × ATR</option></select></label>
-            <label title="Phí + thuế + trượt giá khứ hồi trừ vào mỗi lệnh khi kiểm định">Phí (điểm/lệnh) <input type="number" min={0} max={3} step={0.1} value={vfc.feePts} onChange={(e) => setVfc({ ...vfc, feePts: +e.target.value })} /></label>
+            <label title="Khung lớn dùng để xác định xu hướng chung. TĂNG khi giá > MA20 và MA10 > MA20 (đã đóng nến); GIẢM ngược lại; còn lại = sideway => CHỜ">Xu hướng chung <select value={tmS.trend} onChange={(e) => setTmS({ ...tmS, trend: e.target.value as typeof tmS.trend, enabled: true })}>
+              {(Object.keys(TREND_LABEL) as (keyof typeof TREND_LABEL)[]).map((k) => <option key={k} value={k}>{TREND_LABEL[k]}</option>)}</select></label>
+            <label>Vào lệnh khi cắt MA <input type="number" min={5} max={50} value={tmS.entryMa} onChange={(e) => setTmS({ ...tmS, entryMa: Math.max(5, +e.target.value) })} /></label>
+            <label>Thoát lệnh khi cắt MA <input type="number" min={3} max={50} value={tmS.exitMa} onChange={(e) => setTmS({ ...tmS, exitMa: Math.max(3, +e.target.value) })} /></label>
+            <label title="LONG chỉ khi MA10 > MA20 khung 5 phút (SHORT ngược lại) — bỏ các lần cắt lên yếu"><input type="checkbox" checked={tmS.align5} onChange={(e) => setTmS({ ...tmS, align5: e.target.checked })} /> 5 phút đồng pha (MA10 so MA20)</label>
+            <label title="MA20 khung 5 phút phải dốc cùng chiều so với N nến trước (0 = bỏ qua)">Độ dốc MA20 qua <input type="number" min={0} max={20} value={tmS.slope} onChange={(e) => setTmS({ ...tmS, slope: Math.max(0, +e.target.value) })} /> nến</label>
+            <label title="Dừng lỗ cứng = giá vào ∓ N × ATR(14) khung 5 phút (0 = không dùng)">Dừng lỗ <input type="number" min={0} max={5} step={0.5} value={tmS.stopAtr} onChange={(e) => setTmS({ ...tmS, stopAtr: Math.max(0, +e.target.value) })} /> × ATR</label>
+            <label><input type="checkbox" checked={tmS.exitOnFlip} onChange={(e) => setTmS({ ...tmS, exitOnFlip: e.target.checked })} /> Thoát khi xu hướng khung lớn đổi</label>
+            <label><input type="checkbox" checked={tmS.sessionExit} onChange={(e) => setTmS({ ...tmS, sessionExit: e.target.checked })} /> Đóng vị thế cuối mỗi phiên</label>
+            <label title="Phí + thuế + trượt giá khứ hồi trừ vào mỗi lệnh khi kiểm định">Phí (điểm/lệnh) <input type="number" min={0} max={3} step={0.1} value={tmS.feePts} onChange={(e) => setTmS({ ...tmS, feePts: +e.target.value })} /></label>
+            <button onClick={() => setTmS({ ...TM_DEFAULTS, enabled: tmS.enabled, days: tmS.days })}>↺ Mặc định</button>
           </div>
-          <div className="muted note">Mặc định là cấu hình tốt nhất khi kiểm định 1 năm VN30F1M khung 5 phút. Footprint lịch sử trước khi có dữ liệu từng lệnh là ƯỚC LƯỢNG từ nến 1 phút; dư mua/bán chỉ có từ khi server bắt đầu ghi. Không phải khuyến nghị đầu tư.</div>
+          <div className="muted note">Mặc định là cấu hình ổn định nhất khi kiểm định 1 năm VN30F1M (dò tham số trên 7 tháng đầu, kiểm tra trên 5 tháng sau). Nhãn CHỜ = có cắt MA20 nhưng ngược/không rõ xu hướng khung lớn nên bỏ qua. Không phải khuyến nghị đầu tư.</div>
         </div>
       )}
       {ewOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
-            <label title="Cải tiến: xác nhận đáy sớm, vùng mua/dừng lỗ/mục tiêu neo vào đáy sóng, không mua đuổi. Gốc: giống hệt Ahmad PRO trên TradingView">Thuật toán <select value={ewS.mode || 'enhanced'} onChange={(e) => setEwS({ ...ewS, mode: e.target.value as EwOptions['mode'], enabled: true })}>
-              <option value="enhanced">Cải tiến (khuyên dùng)</option><option value="original">Gốc (như TradingView)</option></select></label>
+            <label title="Gốc (mặc định): giống hệt Ahmad PRO trên TradingView. Cải tiến: xác nhận đáy sớm, vùng mua/dừng lỗ/mục tiêu neo vào đáy sóng, không mua đuổi">Thuật toán <select value={ewS.mode || 'original'} onChange={(e) => setEwS({ ...ewS, mode: e.target.value as EwOptions['mode'], enabled: true })}>
+              <option value="original">Gốc (như TradingView) — mặc định</option><option value="enhanced">Cải tiến (tín hiệu sớm)</option></select></label>
             {ewS.mode !== 'original' && <>
               <label title="Xác nhận đáy/đỉnh tạm khi giá đã đảo chiều ≥ N × ATR (nhỏ = sớm hơn nhưng dễ sai hơn)">Xác nhận sớm (×ATR) <input type="number" min={0.5} max={4} step={0.5} value={ewS.earlyAtr} onChange={(e) => setEwS({ ...ewS, earlyAtr: Math.max(0.5, +e.target.value) })} /></label>
               <label title="Độ cao vùng mua tính từ đáy sóng">Vùng mua (×ATR) <input type="number" min={0.5} max={3} step={0.5} value={ewS.zoneAtr} onChange={(e) => setEwS({ ...ewS, zoneAtr: Math.max(0.5, +e.target.value) })} /></label>
@@ -1055,7 +1060,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
             onClone={() => { const c = mkCtx(); if (!c) return; const nd = { ...moveDrawing(selDrawing, 3, 0, c), id: Math.random().toString(36).slice(2), locked: false }; setDrawings((l) => [...l, nd]); setSelId(nd.id); }} />
         )}
         {st?.ex === 'PS' && <PsPanel st={st} vn30={g.indices.get('11')?.value} />}
-        {vfc.enabled && vfcRes && st?.ex === 'PS' && comboTf && <ComboPanel r={vfcRes} wave={vfcRes.wave ?? null} onDays={(d) => setVfc({ ...vfc, days: d })} />}
+        {tmOn && tmRes && <TrendPanel r={tmRes} onDays={(d) => setTmS({ ...tmS, days: d })} />}
         {ewRes && ewS.showPnl && <EwPanel r={ewRes} offsetTop={st?.ex === 'PS' ? 170 : 0} />}
         <LiveLegend store={lgStore} get={() => hoverIdx.current ?? (replayRef.current.mode === 'on' ? replayRef.current.idx : bars.current.length - 1)} bars={bars} lines={legendLines}
           res={res} sym={sym} name={symName} ex={st?.ex === 'PS' ? 'Phái sinh' : isIndex ? 'Chỉ số' : st?.ex || ''} />

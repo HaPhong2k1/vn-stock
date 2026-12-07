@@ -16,8 +16,8 @@ export const EW_DEFAULTS = {
   showZones: true, showTargets: true, zoneWidth: 25, showFib: false,
   showImp: true, showZig: true, showFlt: true, showTri: true, showDia: true, showCpx: true,
   showCorr: true, showSig: true, showLns: true, showPnl: true, showTADetail: false,
-  // Sóng thần cải tiến (mặc định). 'original' = giữ nguyên thuật toán Pine gốc (như TradingView)
-  mode: 'enhanced',
+  // 'original' (mặc định) = thuật toán Pine gốc (như TradingView); 'enhanced' = bản cải tiến (tín hiệu sớm)
+  mode: 'original',
   earlyAtr: 1.0,   // xác nhận đáy/đỉnh tạm khi giá đã đảo chiều ≥ earlyAtr × ATR (không chờ đủ pivotLen nến)
   earlyBars: 2,    // ...và đáy/đỉnh đó cách nến hiện tại ít nhất earlyBars nến
   zoneAtr: 1.0,    // độ cao vùng mua tính từ đáy sóng (× ATR)

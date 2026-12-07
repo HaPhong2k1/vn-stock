@@ -10,7 +10,7 @@ const GROUPS: { id: string; label: string; keys: string[]; strip?: RegExp }[] = 
   { id: 'ma', label: '📈 Đường trung bình', keys: ['ma10up', 'above10', 'ma10down', 'ma20up', 'ma20down', 'above20', 'uptrend', 'golden'] },
   { id: 'week', label: '📅 Khung tuần', keys: ['w200', 'w200up'], strip: /^📅 Tuần: / },
   { id: 'osc', label: '📊 Động lượng & khối lượng', keys: ['rsi30', 'rsi70', 'macd', 'ema', 'emaUp', 'emaDown', 'vol2x', 'bbLow', 'hi52'] },
-  { id: 'ew', label: '🌊 Sóng thần', keys: ['ewBuy', 'ewWait', 'ewStrong', 'ewRecBuy', 'ewAccum'], strip: /^🌊 Sóng thần: / },
+  { id: 'ew', label: '🌊 Sóng thần', keys: ['ewBuy', 'ewStrong', 'ewRecBuy', 'ewAccum'], strip: /^🌊 Sóng thần: / },
   { id: 'smc', label: '◆ SMC', keys: ['smcSupport', 'smcNearSup', 'smcDiscount', 'smcFvg', 'smcChochUp', 'smcBosUp', 'smcTrendUp'], strip: /^◆ SMC: / },
 ];
 const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
@@ -31,7 +31,6 @@ const PRESETS: { key: string; label: string; hint: string; test: Pred }[] = [
   { key: 'emaUp', label: '🟢 EMA10 cắt lên EMA20 (BUY)', hint: 'Chiến lược EMA cross (che_trader): EMA10 vượt EMA20 phiên này', test: (m) => m.emaCrossUp },
   { key: 'emaDown', label: '🔴 EMA10 cắt xuống EMA20 (SELL)', hint: 'EMA10 xuống dưới EMA20 phiên này', test: (m) => m.emaCrossDown },
   { key: 'ewBuy', label: '🌊 Sóng thần: Tín hiệu MUA', hint: 'Sóng thần (Elliott Wave) khung NGÀY: tín hiệu EW = BUY — sóng điều chỉnh giảm (Zigzag/Flat/Tam giác/WXY) đã hoàn tất, kỳ vọng sóng tăng. Đã loại tín hiệu hết hiệu lực (giá đã thủng mức dừng lỗ của mẫu sóng)', test: (m) => ewBuyValid(m) },
-  { key: 'ewWait', label: '🌊 Sóng thần: Chờ mua (giá trên vùng mua)', hint: 'Đã có mẫu sóng tăng nhưng giá đã chạy lên trên vùng mua — không mua đuổi, đặt lệnh giới hạn tại vùng mua (cột Vùng mua EW)', test: (m) => m.ewSig === 'WAIT' },
   { key: 'ewStrong', label: '🌊 Sóng thần: MUA đồng thuận (tin cậy ≥ 70%)', hint: 'Tín hiệu MUA còn hiệu lực + khuyến nghị tổng hợp BUY/STRONG BUY + độ tin cậy mẫu sóng ≥ 70% (lọc chặt nhất)', test: (m) => ewBuyValid(m) && (m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY') && m.ewConf >= 70 },
   { key: 'ewRecBuy', label: '🌊 Sóng thần: Khuyến nghị BUY / STRONG BUY', hint: 'Khuyến nghị tổng hợp của Sóng thần (sóng + EMA + RSI + MACD + Stoch + ADX + xu hướng Tuần/Ngày) ≥ BUY', test: (m) => m.ewRec === 'BUY' || m.ewRec === 'STRONG BUY' },
   { key: 'ewAccum', label: '🌊 Sóng thần: Tích luỹ (ACCUMULATE)', hint: 'Tín hiệu EW = ACCUMULATE — thị trường giảm, RSI/Stoch quá bán, MACD cải thiện: vùng gom dần cho nhà đầu tư dài hạn', test: (m) => m.ewSig === 'ACCUMULATE' },

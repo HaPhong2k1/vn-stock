@@ -36,6 +36,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReg && f.name.trim().length < 2) { setMsg({ err: 'Vui lòng nhập Họ tên' }); return; }
     if (isReg && f.password !== f.password2) { setMsg({ err: 'Mật khẩu nhập lại không khớp' }); return; }
     if (mode === 'register' && !setup && !normPhone(f.phone)) { setMsg({ err: 'Số điện thoại không hợp lệ: cần 10 số, bắt đầu bằng 03, 05, 07, 08 hoặc 09' }); return; }
     setBusy(true); setMsg({});
@@ -51,7 +52,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
     setBusy(false);
   };
   const inp = (k: keyof typeof f, label: string, type = 'text', extra: Record<string, any> = {}) => (
-    <label>{label}<input type={type} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>
+    <label>{label}{isReg && extra.required && <span className="req"> *</span>}<input type={type} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>
   );
   return (
     <div className="login-wrap">
@@ -69,7 +70,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
         {inp('username', 'Tên đăng nhập', 'text', { autoComplete: 'username', autoFocus: true, required: true, placeholder: 'vd: phong.ha' })}
         {inp('password', 'Mật khẩu', 'password', { autoComplete: isReg ? 'new-password' : 'current-password', required: true, minLength: isReg ? 6 : undefined })}
         {isReg && inp('password2', 'Nhập lại mật khẩu', 'password', { autoComplete: 'new-password', required: true })}
-        {isReg && inp('name', 'Họ tên', 'text', { maxLength: 60 })}
+        {isReg && inp('name', 'Họ tên', 'text', { maxLength: 60, required: true, minLength: 2, autoComplete: 'name', placeholder: 'vd: Nguyễn Văn An' })}
         {mode === 'register' && !setup && (
           <label>Số điện thoại <span className="req">*</span><input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required placeholder="VD: 0912 345 678" autoComplete="tel" inputMode="tel"
             className={f.phone && !normPhone(f.phone) ? 'bad' : ''} />{f.phone && !normPhone(f.phone) && <small className="c-down">Cần 10 số, đầu 03/05/07/08/09</small>}</label>

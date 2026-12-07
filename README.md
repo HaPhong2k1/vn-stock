@@ -29,6 +29,7 @@ npm run start:sim      # chế độ giả lập: lấy snapshot thật rồi si
 Phát triển: `npm run dev:server` + `npm run dev:web` (Vite ở http://localhost:5173, proxy `/api` và `/ws`).
 
 ## 🖊 Màn hình biểu đồ kiểu TradingView/Fiant
+- Mặc định biểu đồ **chỉ có nến + KL** (không chỉ báo, khung chỉ báo dưới thu gọn) để mở nhanh; bật chỉ báo khi cần.
 - **⟲ Đặt lại** (Alt+R): đưa khung nhìn & thang giá về mặc định.
 - **ƒx Chỉ báo**: hộp tìm kiếm chỉ báo. Trên giá: MA6/10/20/50/200, EMA 9/21/50/200, Bollinger, VWAP, SuperTrend,
   Parabolic SAR, Ichimoku, Donchian, Keltner, SMC, Footprint, EMA cross. Khung dưới: RSI, MACD, Stochastic, Stoch RSI,
@@ -68,6 +69,17 @@ Trên biểu đồ phái sinh, góc phải trên có bảng **Tổng dư mua / T
 tỷ lệ mua/bán, KL khớp, OI, basis, NN mua/bán (bấm – để thu gọn). Giá theo điểm, KL theo hợp đồng
 (giá trị = điểm × 100.000đ). Dữ liệu: socket VPS + snapshot REST 2 giây/lần trong phiên 8:45–14:45 làm dự phòng.
 
+### 🧭 Theo xu hướng MA (phái sinh, khung 5 phút)
+Nút **🧭 Theo xu hướng MA** trên biểu đồ VN30F (tự chuyển sang 5 phút, bật MA10/MA20):
+- **Xu hướng chung** từ khung lớn đã đóng nến: TĂNG khi giá > MA20 và MA10 > MA20; GIẢM ngược lại; còn lại = sideway.
+- **LONG** khi xu hướng TĂNG và giá 5 phút cắt LÊN MA20 (MA10 > MA20 và MA20 dốc lên 3 nến); thoát khi cắt XUỐNG MA10,
+  khi xu hướng khung lớn đổi, hoặc chạm dừng lỗ 2×ATR. **SHORT** ngược lại.
+- Cắt MA20 nhưng ngược/không rõ xu hướng ⇒ nhãn **CHỜ** (không vào lệnh). Bảng bên trái: xu hướng 4 giờ/Ngày, trạng thái,
+  kiểm định (số lệnh, % thắng, PF, sụt tối đa, đã trừ phí 0,8 điểm/lệnh). ⚙ để chọn lọc theo 4 giờ / 4 giờ VÀ Ngày / …
+- Kiểm định 1 năm VN30F1M (dò tham số 7 tháng đầu, kiểm tra 5 tháng sau): mặc định 119 lệnh, thắng 35%, PF 1,52, +153 điểm;
+  không lọc xu hướng: 1.064 lệnh, thắng 27%, PF 0,98 (lỗ sau phí). Lợi nhuận dồn vào vài tháng có xu hướng mạnh (3 và 7/2026).
+- API: `GET /api/vn30f/trendma?symbol=VN30F1M&days=120&opts={...}`. Mã: `shared/trendma.js`, `server/src/trendma.js`.
+
 ## Tính năng phân tích
 
 ### Bộ lọc cổ phiếu (tab 🔎)
@@ -92,7 +104,7 @@ MA20, MA50, Bollinger(20,2), RSI(14), MACD(12,26,9), mũi tên MUA/BÁN tại c�
 chỉ báo cập nhật realtime. Nút tạo cảnh báo nhanh ngay trong khung chi tiết mã.
 
 ### Sóng thần (Elliott Wave Analyzer Pro)
-Nút **🌊 Sóng thần** trên biểu đồ (⚙ để cài đặt): nhận dạng sóng đẩy 1-2-3-4-5, zigzag/flat A-B-C, tam giác A-B-C-D-E,
+Nút **🌊 Sóng thần** trên biểu đồ (⚙ để cài đặt; mặc định thuật toán **gốc** như TradingView, có thể chọn bản cải tiến): nhận dạng sóng đẩy 1-2-3-4-5, zigzag/flat A-B-C, tam giác A-B-C-D-E,
 diagonal, W-X-Y / W-X-Y-X-Z; vẽ khung vùng điều chỉnh, vùng MUA / BÁN, mục tiêu sóng, Entry, STOP; bảng thông tin
 khuyến nghị tổng hợp (sóng + EMA + RSI + MACD + Stoch + ADX + xu hướng khung Tuần/Ngày). Chế độ ⚡ Long/Short cho phái sinh.
 > ⚖️ `shared/ewave.js` là bản chuyển từ Pine Script "Elliott Wave Analyzer Pro", giấy phép Mozilla Public License 2.0

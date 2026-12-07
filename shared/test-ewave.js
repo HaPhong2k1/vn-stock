@@ -59,7 +59,7 @@ test('cải tiến: vùng mua & mục tiêu neo vào đáy sóng, tín hiệu s�
   // zigzag A-B-C giảm: 30 -> 20 -> 26 -> 14 rồi bật lên vài phiên (chưa đủ 8 nến để xác nhận đáy theo bản gốc)
   const early = build([5, 10, 30, 20, 26, 14], 15, [14.4, 14.7, 14.9]);
   const orig = computeEW(early, { mode: 'original' });
-  const enh = computeEW(early);
+  const enh = computeEW(early, { mode: 'enhanced' });
   assert.notEqual(orig.sig, 'BUY'); // bản gốc chưa thấy đáy
   assert.ok(enh.provisional && Math.abs(enh.provisional.p - 13.95) < 1e-9, 'đáy tạm tại 13.95');
   assert.equal(enh.type, 2); assert.equal(enh.dir, 'Bearish');
@@ -70,6 +70,6 @@ test('cải tiến: vùng mua & mục tiêu neo vào đáy sóng, tín hiệu s�
   assert.ok(Math.abs(enh.tgt1 - (13.95 + 0.618 * rng)) < 1e-9 && Math.abs(enh.tgt2 - 30.05) < 1e-9); // mục tiêu Fibonacci từ đáy
   // giá đã chạy quá mục tiêu 1 => huỷ, không mua đuổi
   const late = build([5, 10, 30, 20, 26, 14], 15, [15, 17, 19, 21, 23, 24.5, 25, 25.5, 26]);
-  const r2 = computeEW(late);
+  const r2 = computeEW(late, { mode: 'enhanced' });
   assert.ok(!['BUY', 'WAIT'].includes(r2.sig) || r2.ent < r2.tgt1);
 });

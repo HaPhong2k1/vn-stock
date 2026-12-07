@@ -154,8 +154,9 @@ function Summary({ acc, onReset, onCancelReset, isAdmin }: { acc: Account; onRes
             ? <><span className="ts-req">⏳ Đang chờ duyệt cấp lại {vnd(acc.resetReq.capital)}đ</span><button onClick={onCancelReset}>Huỷ yêu cầu</button></>
             : <button onClick={() => onReset(cap)} title={isAdmin ? 'Xoá toàn bộ và bắt đầu lại với số vốn đã chọn' : 'Gửi yêu cầu cấp lại vốn — quản trị viên duyệt mới được làm lại tài khoản'}>{isAdmin ? '↺ Làm lại' : '↺ Xin cấp lại vốn'}</button>}
         </div>}
-        {!mini && acc.resetReq && acc.resetReq.status !== 'PENDING' && acc.resetReq.doneAt && Date.now() - acc.resetReq.doneAt < 3 * 86400e3 && (
-          <span className={`ts-req ${acc.resetReq.status === 'APPROVED' ? 'ok' : 'no'}`}>{acc.resetReq.status === 'APPROVED' ? '✅ Yêu cầu cấp lại vốn đã được duyệt' : acc.resetReq.status === 'REJECTED' ? '❌ Yêu cầu cấp lại vốn bị từ chối' : ''}</span>)}
+        {/* đã duyệt: không cần báo (tài khoản đã được làm lại); chỉ báo khi bị từ chối, trong 3 ngày */}
+        {!mini && acc.resetReq?.status === 'REJECTED' && acc.resetReq.doneAt && Date.now() - acc.resetReq.doneAt < 3 * 86400e3 && (
+          <span className="ts-req no">❌ Yêu cầu cấp lại vốn bị từ chối</span>)}
       </div>
       {!mini && <div className="ts-grid">{items.map(([k, v, t]) => <div key={k} title={t}><span>{k}</span>{v}</div>)}</div>}
     </section>

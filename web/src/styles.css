@@ -592,6 +592,7 @@ button.link { border: 0; background: none; color: var(--floor); cursor: pointer;
 .cp-trades td, .cp-trades th { padding: 1px 6px; text-align: right; } .cp-trades td:first-child, .cp-trades th:first-child { text-align: left; }
 .cp-trades th { position: sticky; top: 0; background: #131722; color: #9598a1; font-weight: 500; }
 .cp-head { cursor: pointer; user-select: none; }
+.tm-head { background: linear-gradient(90deg, #0ea5e9, #6366f1); }
 .cp-mini { font-weight: 700; color: #fff !important; }
 
 /* ---- Phiếu lệnh: loại lệnh & lệnh điều kiện ---- */

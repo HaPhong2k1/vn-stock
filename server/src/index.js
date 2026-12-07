@@ -20,7 +20,7 @@ import { TickCollector } from './ticks.js';
 import { Candles } from './candles.js';
 import { Auth, COOKIE, readCookie } from './auth.js';
 import { PaperTrading } from './paper.js';
-import { Vn30fCombo } from './vn30f.js';
+import { TrendMa, TM_KEYS } from './trendma.js';
 import { SECTORS } from '../../shared/sectors.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import zlib from 'node:zlib';
@@ -35,7 +35,7 @@ const alerts = new AlertEngine(store, analytics, storage);
 const ticks = new TickCollector(store, storage);
 provider.ticks = ticks;
 const candles = new Candles(store, ticks, daily);
-const combo = new Vn30fCombo(store, ticks, candles);
+const trendMa = new TrendMa(store, candles);
 await alerts.init();
 const auth = new Auth(storage);
 await auth.init();
@@ -91,7 +91,10 @@ app.post('/api/auth/setup', asyncH(async (req, res) => {
 app.post('/api/auth/register', asyncH(async (req) => {
   if (auth.needsSetup) throw Object.assign(new Error('Hệ thống chưa có quản trị viên'), { status: 400 });
   auth.checkRate(ipOf(req)); auth.fail(ipOf(req)); // tính vào giới hạn để chống tạo hàng loạt
-  const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name: req.body?.name, note: req.body?.note, phone: req.body?.phone, requirePhone: true, active: auth.autoApprove });
+  const name = String(req.body?.name || '').trim();
+  if (name.length < 2) throw Object.assign(new Error('Vui lòng nhập Họ tên'), { status: 400 });
+  if (req.body?.password2 !== undefined && req.body.password2 !== req.body.password) throw Object.assign(new Error('Mật khẩu nhập lại không khớp'), { status: 400 });
+  const u = await auth.createUser({ username: req.body?.username, password: req.body?.password, name, note: req.body?.note, phone: req.body?.phone, requirePhone: true, active: auth.autoApprove });
   return { ok: true, pending: !u.active };
 }));
 
@@ -128,12 +131,11 @@ app.get('/api/me/watchlists', asyncH(async (req) => auth.getWatchlists(req.user.
 app.put('/api/me/watchlists', asyncH(async (req) => auth.setWatchlists(req.user.username, req.body?.lists)));
 app.get('/api/sectors', asyncH(async () => SECTORS.map((g) => ({ ...g, syms: g.syms.filter((x) => store.stocks.has(x)) }))));
 
-// ---- Chỉ báo VN30F Combo (footprint + dư mua/bán + MA10/MA20 + Sóng thần) & kiểm định
-const COMBO_KEYS = ['maFast', 'maSlow', 'crossWithin', 'useFootprint', 'domPct', 'useDepth', 'depthPct', 'wave', 'slMode', 'swingBars', 'slAtr', 'slAtrOnly', 'tpMode', 'fibLegBars', 'fib', 'exitAt', 'sessionExit', 'feePts'];
-app.get('/api/vn30f/combo', asyncH(async (req) => {
+// ---- Chỉ báo phái sinh "Theo xu hướng MA" (khung 5 phút lọc theo xu hướng 4 giờ / ngày) & kiểm định
+app.get('/api/vn30f/trendma', asyncH(async (req) => {
   let raw = {}; try { raw = JSON.parse(String(req.query.opts || '{}')); } catch { /* bỏ qua */ }
-  const opts = Object.fromEntries(Object.entries(raw).filter(([k]) => COMBO_KEYS.includes(k)));
-  return combo.compute(String(req.query.symbol || 'VN30F1M'), Number(req.query.tf) || 300, { days: Number(req.query.days) || 20, opts });
+  const opts = Object.fromEntries(Object.entries(raw).filter(([k]) => TM_KEYS.includes(k)));
+  return trendMa.compute(String(req.query.symbol || 'VN30F1M'), { days: Number(req.query.days) || 120, opts });
 }));
 
 // ---- Giao dịch giả lập
@@ -161,7 +163,8 @@ app.post('/api/admin/users', asyncH(async (req) => { adminOnly(req); return auth
 app.patch('/api/admin/users/:u', asyncH(async (req) => {
   adminOnly(req);
   const u = await auth.updateUser(req.params.u, req.body || {});
-  if (!u.active) hub.kick((ws) => ws.user === u.username);
+  // khoá tài khoản hoặc quản trị viên cấp lại mật khẩu => huỷ mọi phiên, trình duyệt của người đó quay về màn đăng nhập
+  if (!u.active || (req.body?.password && u.username !== req.user.username)) { await auth.logoutUser(u.username); hub.kick((ws) => ws.user === u.username); }
   return auth.publicUser(u);
 }));
 app.delete('/api/admin/users/:u', asyncH(async (req) => {

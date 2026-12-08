@@ -57,7 +57,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
-        <div className="login-brand">🌊 Gió Bắt Sóng</div>
+        <div className="login-brand"><img src="/logo.svg" alt="SSI" /><span>SSI Hoàn Kiếm</span></div>
         {setup ? <>
           <h2>Tạo tài khoản quản trị</h2>
           <p className="muted note">Hệ thống chưa có tài khoản nào. Tài khoản tạo ở đây là <b>quản trị viên</b> — dùng để duyệt / khoá người dùng khác.</p>

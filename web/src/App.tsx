@@ -87,7 +87,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   return (
     <div className={`app${full && pick ? ' fs' : ''}`}>
       <header>
-        <div className="brand">🌊 Gió Bắt Sóng</div>
+        <div className="brand"><img src="/logo.svg" alt="SSI" /><span>SSI Hoàn Kiếm</span></div>
         <IndexBar onPick={openFull} />
       </header>
       <div className="layout">

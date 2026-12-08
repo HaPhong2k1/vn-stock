@@ -12,7 +12,7 @@ import { isRead, markRead } from '../lib/notices';
 interface Order { id: string; at: number; market: 'stock' | 'ps'; sym: string; side: 'B' | 'S'; type: string; price: number; qty: number; filled: number; avgFill: number; status: string; note: string;
   cond?: { kind: string; trigger?: number; limit?: number | null; tp?: number | null; sl?: number | null; trail?: number; pct?: boolean; peak?: number; sub?: string }; validUntil?: string | null; parent?: string | null }
 interface Trade { id: string; at: number; market: string; sym: string; side: 'B' | 'S'; qty: number; price: number; fee: number; tax: number; pnl: number }
-interface Pos { sym: string; ex: string; qty: number; avail: number; pending: number; avg: number; last: number; ref: number; value: number; cost: number; pnl: number; pnlPct: number; todayPnl: number; lots: { qty: number; day: string; availOn: string }[] }
+interface Pos { sym: string; ex: string; qty: number; avail: number; pending: number; avg: number; last: number; ref: number; value: number; cost: number; pnl: number; pnlPct: number; lots: { qty: number; day: string; availOn: string }[] }
 interface PsPos { sym: string; code: string; side: 'LONG' | 'SHORT'; qty: number; avg: number; last: number; pnl: number; margin: number }
 interface Ledger { id: string; at: number; kind: string; amount: number; balance: number; note: string }
 interface Account {
@@ -367,10 +367,10 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
 // ---------------- Bảng dưới
 function Positions({ acc, onSell, onBuy, onChart }: { acc: Account; onSell: (p: Pos) => void; onBuy: (p: Pos) => void; onChart: (s: string) => void }) {
   if (!acc.stocks.length) return <div className="muted empty">Chưa có cổ phiếu. Đặt lệnh MUA ở phiếu lệnh bên trái.</div>;
-  const tot = acc.stocks.reduce((s, p) => ({ v: s.v + p.value, c: s.c + p.cost, t: s.t + p.todayPnl }), { v: 0, c: 0, t: 0 });
+  const tot = acc.stocks.reduce((s, p) => ({ v: s.v + p.value, c: s.c + p.cost }), { v: 0, c: 0 });
   return (
     <table className="grid tb">
-      <thead><tr><th>Mã</th><th>Tổng KL</th><th>Khả dụng</th><th>Chờ về (T+2)</th><th>Giá vốn</th><th>Giá TT</th><th>Giá trị vốn</th><th>Giá trị TT</th><th>Lãi/lỗ</th><th>%</th><th>Hôm nay</th><th /></tr></thead>
+      <thead><tr><th>Mã</th><th>Tổng KL</th><th>Khả dụng</th><th>Chờ về (T+2)</th><th>Giá vốn</th><th>Giá TT</th><th>Giá trị vốn</th><th>Giá trị TT</th><th>Lãi/lỗ</th><th>%</th><th /></tr></thead>
       <tbody>{acc.stocks.map((p) => (
         <tr key={p.sym}>
           <td><a onClick={() => onChart(p.sym)}><b>{p.sym}</b></a> <span className="muted">{p.ex}</span></td>
@@ -379,11 +379,10 @@ function Positions({ acc, onSell, onBuy, onChart }: { acc: Account; onSell: (p: 
           <td>{p.avg.toFixed(2)}</td><td className={pc(p.last - p.ref)}>{fmtPrice(p.last)}</td>
           <td>{vnd(p.cost)}</td><td>{vnd(p.value)}</td>
           <td className={pc(p.pnl)}>{sgn(p.pnl)}{vnd(p.pnl)}</td><td className={pc(p.pnl)}>{sgn(p.pnlPct)}{p.pnlPct.toFixed(2)}%</td>
-          <td className={pc(p.todayPnl)}>{sgn(p.todayPnl)}{vnd(p.todayPnl)}</td>
           <td className="row-act"><button className="buy-s" onClick={() => onBuy(p)}>Mua</button><button className="sell-s" disabled={!p.avail} onClick={() => onSell(p)}>Bán</button></td>
         </tr>
       ))}</tbody>
-      <tfoot><tr><td colSpan={6}>Tổng</td><td>{vnd(tot.c)}</td><td>{vnd(tot.v)}</td><td className={pc(tot.v - tot.c)}>{sgn(tot.v - tot.c)}{vnd(tot.v - tot.c)}</td><td className={pc(tot.v - tot.c)}>{tot.c ? `${sgn(tot.v - tot.c)}${(((tot.v - tot.c) / tot.c) * 100).toFixed(2)}%` : ''}</td><td className={pc(tot.t)}>{sgn(tot.t)}{vnd(tot.t)}</td><td /></tr></tfoot>
+      <tfoot><tr><td colSpan={6}>Tổng</td><td>{vnd(tot.c)}</td><td>{vnd(tot.v)}</td><td className={pc(tot.v - tot.c)}>{sgn(tot.v - tot.c)}{vnd(tot.v - tot.c)}</td><td className={pc(tot.v - tot.c)}>{tot.c ? `${sgn(tot.v - tot.c)}${(((tot.v - tot.c) / tot.c) * 100).toFixed(2)}%` : ''}</td><td /></tr></tfoot>
     </table>
   );
 }

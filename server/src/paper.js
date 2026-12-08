@@ -433,7 +433,7 @@ export class PaperTrading {
       const avail = this.stockAvail(p, today);
       const value = p.qty * last * 1000, cost = p.qty * p.avg * 1000;
       return { sym, ex: st?.ex || '', qty: p.qty, avail: Math.max(0, avail - (holds.shares[sym] || 0)), pending: p.qty - avail, avg: round(p.avg, 3), last, ref: num(st?.ref),
-        value, cost, pnl: value - cost, pnlPct: cost ? ((value - cost) / cost) * 100 : 0, todayPnl: p.qty * (last - (num(st?.ref) || last)) * 1000,
+        value, cost, pnl: value - cost, pnlPct: cost ? ((value - cost) / cost) * 100 : 0,
         lots: p.lots.map((l) => ({ ...l, availOn: addTradingDays(l.day, 2) })) };
     });
     const ps = Object.entries(a.ps).map(([sym, p]) => {

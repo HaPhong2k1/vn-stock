@@ -449,7 +449,7 @@ table.mom th { color: var(--muted); font-weight: 600; }
 .sidebar.mini { width: 48px; }
 .sidebar.mini button span { display: none; }
 .brand { font-size: 17px; letter-spacing: .2px; display: flex; align-items: center; gap: 8px; color: var(--text); }
-.brand img, .login-brand img { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; }
+.brand img, .login-brand img { height: 28px; width: auto; border-radius: 4px; flex-shrink: 0; }
 .brand span { color: #E4002B; font-weight: 800; }
 .login-brand { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .login-brand span { color: #E4002B; }

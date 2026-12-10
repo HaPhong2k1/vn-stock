@@ -13,9 +13,11 @@ export function setClientId(id: string) {
 }
 
 /** Phiên đăng nhập hết hạn / bị khoá => màn đăng nhập (xem components/Login.tsx) */
+/** Đánh dấu: phiên này bị đăng xuất do tài khoản đăng nhập ở nơi khác (màn đăng nhập sẽ báo) */
+export const markKicked = () => { try { sessionStorage.setItem('kicked', '1'); } catch { /* */ } };
 export const authRequired = () => window.dispatchEvent(new Event('auth-required'));
 
-export interface User { username: string; name: string; role: 'admin' | 'user'; active: boolean; createdAt: number; lastLogin: number; lastSeen: number; note: string; phone?: string }
+export interface User { username: string; name: string; role: 'admin' | 'member' | 'user'; active: boolean; createdAt: number; lastLogin: number; lastSeen: number; note: string; phone?: string }
 /** Số điện thoại Việt Nam: 10 số, đầu 03/05/07/08/09 (chấp nhận +84, dấu cách/chấm) */
 export const normPhone = (raw: string) => { let p = raw.replace(/[\s.\-()]/g, ''); if (p.startsWith('+84')) p = '0' + p.slice(3); else if (/^84\d{9}$/.test(p)) p = '0' + p.slice(2); return /^0(3|5|7|8|9)\d{8}$/.test(p) ? p : null; };
 
@@ -26,7 +28,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && j.auth) authRequired();
+  if (r.status === 401 && j.auth) { if (j.elsewhere) markKicked(); authRequired(); }
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }

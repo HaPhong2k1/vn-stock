@@ -1,5 +1,5 @@
 import type { FeedStatus, Index, Stock } from './types';
-import { authRequired, type AlertEvent, type Signal } from './api';
+import { authRequired, markKicked, type AlertEvent, type Signal } from './api';
 
 type Listener = () => void;
 
@@ -50,7 +50,7 @@ class Feed {
     ws.onmessage = (ev) => this.onMessage(JSON.parse(ev.data));
     ws.onclose = (ev) => {
       this.conn = 'closed'; this.emitGlobal();
-      if (ev.code === 4402) { try { sessionStorage.setItem('kicked', '1'); } catch {} this.stopped = true; authRequired(); return; } // đăng nhập ở trình duyệt khác
+      if (ev.code === 4402) { markKicked(); this.stopped = true; authRequired(); return; } // đăng nhập ở trình duyệt khác
       if (ev.code === 4401) { this.stopped = true; authRequired(); return; } // chưa đăng nhập / bị đăng xuất
       if (this.stopped) return;
       const delay = Math.min(10_000, 500 * 2 ** this.retry++);

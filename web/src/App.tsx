@@ -7,6 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import { PriceBoard } from './components/PriceBoard';
 import { StockDetail } from './components/StockDetail';
 import { MarketInfo } from './components/MarketInfo';
+import { ROLE_VN } from './lib/me';
 import { Screener } from './components/Screener';
 import { Alerts } from './components/Alerts';
 import { Toasts } from './components/Toasts';
@@ -100,7 +101,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
           ))}
           <div className="sb-foot">
             <button onClick={() => setView('account')} title="Tài khoản" className="sb-user"><i>{(user.name || user.username).slice(0, 1).toUpperCase()}</i>
-              <span><b>{user.name || user.username}</b><small>{user.role === 'admin' ? '★ Quản trị' : 'Người dùng'}</small></span></button>
+              <span><b>{user.name || user.username}</b><small>{ROLE_VN[user.role] || 'Người dùng'}</small></span></button>
             <button onClick={onLogout} title="Đăng xuất"><i>⏏</i><span>Đăng xuất</span></button>
             <button onClick={() => setNavMini((v) => !v)} title={navMini ? 'Mở rộng menu' : 'Thu gọn menu'}><i>{navMini ? '»' : '«'}</i><span>Thu gọn</span></button>
           </div>

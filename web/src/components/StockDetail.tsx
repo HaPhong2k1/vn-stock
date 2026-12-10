@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { isAdmin } from '../lib/me';
+import { isPro } from '../lib/me';
 import { createChart, type IChartApi, type ISeriesApi, type SeriesMarker, type UTCTimestamp, LineStyle, PriceScaleMode } from 'lightweight-charts';
 import { sma, rsi, macd, bollinger, crossUp, crossDown } from '../../../shared/indicators.js';
 import { useStock } from '../lib/hooks';
@@ -214,7 +214,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const s = useRef<Record<string, any>>({});
   const bars = useRef<Bar[]>([]);
   const lastTot = useRef(0);
-  const admin = isAdmin(); // SMC / Sóng thần / Footprint: chỉ quản trị viên
+  const admin = isPro(); // SMC / Sóng thần / Footprint: quản trị viên + thành viên
   const [smcS, setSmcS] = useState<SmcSettings>(() => ({ ...load('smc', SMC_UI_DEFAULTS), ...(admin ? {} : { enabled: false }) }));
   const [ema, setEma] = useState(() => load('emaCross', { enabled: false, showBt: false }));
   const [bt, setBt] = useState<BtOptions>(() => load('btOpts', BT_DEFAULTS as BtOptions));

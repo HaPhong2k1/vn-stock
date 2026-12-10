@@ -21,18 +21,26 @@ export function normalizePhone(raw) {
   return /^0(3|5|7|8|9)\d{8}$/.test(p) ? p : null;
 }
 
+const ROLES = ['admin', 'member', 'user'];
+const normRole = (r) => (ROLES.includes(r) ? r : 'user');
+
 export class Auth {
   constructor(storage, log = console) {
     this.storage = storage; this.log = log;
     this.users = new Map();     // username -> user
     this.sessions = new Map();  // sha(token) -> session
     this.fails = new Map();     // ip -> {n, until}
+    this.revoked = new Map();   // sha(token) -> lý do phiên bị thu hồi (để báo cho trình duyệt cũ)
     this.autoApprove = process.env.AUTH_AUTO_APPROVE === '1';
   }
 
   async init() {
     for (const u of await this.storage.usersLoad()) this.users.set(u.username, u);
     for (const s of await this.storage.sessionsLoad()) this.sessions.set(s.id, s);
+    // 1 tài khoản = 1 phiên: nếu còn nhiều phiên cũ (từ trước khi áp dụng), chỉ giữ phiên đăng nhập mới nhất
+    const newest = new Map();
+    for (const s of this.sessions.values()) { const n = newest.get(s.username); if (!n || s.created > n.created) newest.set(s.username, s); }
+    for (const s of [...this.sessions.values()]) if (newest.get(s.username) !== s) { this.sessions.delete(s.id); await this.storage.sessionDelete(s.id).catch(() => {}); }
     const au = String(process.env.ADMIN_USER || 'admin').toLowerCase(), ap = process.env.ADMIN_PASSWORD;
     if (ap) {
       const u = this.users.get(au);
@@ -58,7 +66,7 @@ export class Auth {
       if ([...this.users.values()].some((u) => u.phone === ph)) throw err(409, 'Số điện thoại đã được dùng cho tài khoản khác');
     }
     const salt = crypto.randomBytes(16).toString('hex');
-    const u = { username, salt, hash: await scrypt(String(password), salt), role: role === 'admin' ? 'admin' : 'user', active: !!active,
+    const u = { username, salt, hash: await scrypt(String(password), salt), role: normRole(role), active: !!active,
       name: String(name).slice(0, 60), note: String(note).slice(0, 200), phone: ph || '', createdAt: Date.now(), lastLogin: 0, lastSeen: 0 };
     this.users.set(username, u);
     await this.storage.userSave(u);
@@ -93,6 +101,8 @@ export class Auth {
     const s = { id: sha(token), username: u.username, created: Date.now(), expires: Date.now() + SESSION_DAYS * 86400_000,
       lastSeen: Date.now(), ip: meta.ip || '', ua: String(meta.ua || '').slice(0, 160) };
     // 1 tài khoản chỉ 1 phiên đăng nhập: đăng nhập nơi mới => phiên cũ (trình duyệt khác) bị đăng xuất
+    for (const x of this.sessions.values()) if (x.username === u.username) this.revoked.set(x.id, 'elsewhere');
+    if (this.revoked.size > 5000) this.revoked.delete(this.revoked.keys().next().value);
     await this.logoutUser(u.username);
     this.sessions.set(s.id, s);
     u.lastLogin = Date.now(); u.lastSeen = Date.now();
@@ -112,7 +122,11 @@ export class Auth {
     return { session: s, user: u };
   }
 
+  /** Phiên của token này đã bị thu hồi vì tài khoản đăng nhập ở nơi khác? */
+  kickedElsewhere(token) { return !!token && this.revoked.get(sha(token)) === 'elsewhere'; }
   async logout(token) { const id = sha(token || ''); this.sessions.delete(id); await this.storage.sessionDelete(id); }
+  /** Người dùng còn phiên đăng nhập hợp lệ nào khác không */
+  hasSession(username) { for (const s of this.sessions.values()) if (s.username === username && s.expires > Date.now()) return true; return false; }
   async logoutUser(username) {
     for (const [id, s] of this.sessions) if (s.username === username) this.sessions.delete(id);
     await this.storage.sessionsDeleteUser(username);
@@ -121,7 +135,7 @@ export class Auth {
   async updateUser(username, patch) {
     const u = this.users.get(username);
     if (!u) throw err(404, 'Không tìm thấy tài khoản');
-    if (patch.role !== undefined) u.role = patch.role === 'admin' ? 'admin' : 'user';
+    if (patch.role !== undefined) u.role = normRole(patch.role);
     if (patch.active !== undefined) u.active = !!patch.active;
     if (patch.name !== undefined) u.name = String(patch.name).slice(0, 60);
     if (patch.note !== undefined) u.note = String(patch.note).slice(0, 200);

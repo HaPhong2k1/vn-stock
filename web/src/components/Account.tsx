@@ -23,7 +23,7 @@ export function Account({ user, onUser, onLogout }: { user: User; onUser: (u: Us
         <div className="acc-avatar">{(user.name || user.username).slice(0, 1).toUpperCase()}</div>
         <div>
           <h2>{user.name || user.username}</h2>
-          <div className="muted">@{user.username} · {user.role === 'admin' ? '★ Quản trị viên' : 'Người dùng'} · tham gia {new Date(user.createdAt).toLocaleDateString('vi-VN')}</div>
+          <div className="muted">@{user.username} · {user.role === 'admin' ? '★ Quản trị viên' : user.role === 'member' ? '◆ Thành viên' : 'Người dùng'} · tham gia {new Date(user.createdAt).toLocaleDateString('vi-VN')}</div>
           <div className="muted">Đăng nhập gần nhất: {user.lastLogin ? new Date(user.lastLogin).toLocaleString('vi-VN') : '—'}</div>
         </div>
         <button className="acc-logout" onClick={onLogout}>⏏ Đăng xuất</button>

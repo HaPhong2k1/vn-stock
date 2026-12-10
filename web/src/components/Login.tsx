@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import App from '../App';
 import { feed } from '../lib/feed';
-import { normPhone, type User } from '../lib/api';
+import { normPhone, markKicked, authRequired, type User } from '../lib/api';
 import { setMeRole } from '../lib/me';
 
 type Me = { user: User } | { setup: boolean } | null;
@@ -11,6 +11,7 @@ export function Root() {
   const [me, setMe] = useState<Me>(null);
   const check = () => fetch('/api/auth/me').then(async (r) => {
     const j = await r.json().catch(() => ({}));
+    if (!r.ok && j.elsewhere) markKicked();
     setMe(r.ok ? { user: j.user } : { setup: !!j.setup });
   }).catch(() => setMe({ setup: false }));
   useEffect(() => { check(); }, []);
@@ -23,6 +24,20 @@ export function Root() {
   const user = me && 'user' in me ? me.user : null;
   setMeRole(user?.role);
   useEffect(() => { if (user) feed.connect(); }, [user]);
+  // Kiểm tra phiên định kỳ & khi quay lại tab: đăng nhập ở trình duyệt khác => về màn đăng nhập
+  useEffect(() => {
+    if (!user) return;
+    const ping = () => fetch('/api/auth/me').then(async (r) => {
+      if (r.status !== 401) return;
+      const j = await r.json().catch(() => ({}));
+      if (j.elsewhere) markKicked();
+      authRequired();
+    }).catch(() => {});
+    const onVis = () => { if (document.visibilityState === 'visible') ping(); };
+    const t = setInterval(ping, 15_000);
+    addEventListener('focus', ping); document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(t); removeEventListener('focus', ping); document.removeEventListener('visibilitychange', onVis); };
+  }, [user]);
 
   if (!me) return <div className="login-wrap"><div className="login-card muted">Đang tải…</div></div>;
   if (user) return <App user={user} onUser={(u) => setMe({ user: u })} onLogout={async () => { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}); feed.disconnect(); setMe({ setup: false }); }} />;

@@ -8,7 +8,7 @@ import { sessionOf } from './market-hours.js';
  * - Thay đổi được gom theo chu kỳ flushMs (chỉ giữ trạng thái mới nhất => không sai lệch, giảm băng thông).
  * - Mỗi bản ghi có seq tăng dần để client loại bản cũ.
  */
-export function createHub(server, store, provider, log = console, { authenticate } = {}) {
+export function createHub(server, store, provider, log = console, { authenticate, recheck } = {}) {
   const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 1024 } });
   const dirty = new Set();
   const dirtyIx = new Set();
@@ -63,6 +63,10 @@ export function createHub(server, store, provider, log = console, { authenticate
   setInterval(() => {
     for (const ws of wss.clients) { if (!ws.isAlive) { ws.terminate(); continue; } ws.isAlive = false; ws.ping(); }
   }, 15_000);
+  // 1 tài khoản = 1 phiên: định kỳ đóng kết nối có phiên đã bị thu hồi (đăng nhập nơi khác, bị khoá, đổi mật khẩu)
+  if (recheck) setInterval(() => {
+    for (const ws of wss.clients) if (ws.sid) { const code = recheck(ws); if (code) ws.close(code, code === 4402 ? 'elsewhere' : 'auth'); }
+  }, 3000);
   log.info('[hub] websocket tại /ws');
   return {
     wss,

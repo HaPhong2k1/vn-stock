@@ -68,7 +68,7 @@ const asyncH = (fn) => async (req, res) => { try { res.json(await fn(req, res));
 
 app.get('/api/auth/me', (req, res) => {
   const w = who(req);
-  if (!w) return res.status(401).json({ error: 'Chưa đăng nhập', auth: true, setup: auth.needsSetup });
+  if (!w) return res.status(401).json({ error: 'Chưa đăng nhập', auth: true, setup: auth.needsSetup, elsewhere: auth.kickedElsewhere(readCookie(req.headers.cookie, COOKIE)) });
   res.json({ user: auth.publicUser(w.user) });
 });
 app.post('/api/auth/login', asyncH(async (req, res) => {
@@ -115,7 +115,7 @@ app.get('/api/health', (req, res) => {
 // Mọi API còn lại: bắt buộc đăng nhập
 app.use('/api', (req, res, next) => {
   const w = who(req);
-  if (!w) return res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại', auth: true });
+  if (!w) return res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại', auth: true, elsewhere: auth.kickedElsewhere(readCookie(req.headers.cookie, COOKIE)) });
   req.user = w.user; req.sess = w.session; perf.reqs++;
   next();
 });
@@ -174,6 +174,8 @@ app.get('/api/paper/leaderboard', asyncH(async () => paper.leaderboard()));
 
 // ---- Quản trị
 const adminOnly = (req) => { if (req.user.role !== 'admin') throw Object.assign(new Error('Chỉ dành cho quản trị viên'), { status: 403 }); };
+// Chỉ báo nâng cao (SMC, Sóng thần, Footprint): quản trị viên + thành viên
+const proOnly = (req) => { if (!['admin', 'member'].includes(req.user.role)) throw Object.assign(new Error('Chức năng dành cho Thành viên'), { status: 403 }); };
 app.get('/api/admin/users', asyncH(async (req) => {
   adminOnly(req);
   const conns = hub.online();
@@ -262,7 +264,7 @@ app.get('/api/symbols', wrap(() => [
 const TF = new Set([60, 300, 900, 1800, 3600, 86400]);
 app.get('/api/footprint', async (req, res) => {
   try {
-    adminOnly(req); // Footprint: chỉ quản trị viên
+    proOnly(req); // Footprint: quản trị viên + thành viên
     const tf = Number(req.query.tf) || 60;
     if (!TF.has(tf)) throw Object.assign(new Error('tf không hợp lệ'), { status: 400 });
     // scope=hist&days=N: các phiên TRƯỚC (từ database, N phiên gần nhất); mặc định: phiên hôm nay
@@ -296,7 +298,11 @@ if (fs.existsSync(dist)) {
 }
 
 const server = http.createServer(app);
-const hub = createHub(server, store, provider, console, { authenticate: (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE)) });
+const hub = createHub(server, store, provider, console, {
+  authenticate: (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE)),
+  // Kiểm tra lại phiên của kết nối đang mở (bị đăng xuất / đăng nhập nơi khác => đóng): null = còn hiệu lực
+  recheck: (ws) => (auth.sessions.has(ws.sid) && auth.users.get(ws.user)?.active ? null : auth.hasSession(ws.user) ? 4402 : 4401),
+});
 analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
 alerts.onFire((ev, a) => hub.sendTo(ev.owner, { type: 'alert', d: ev, alert: a }));
 paper.onEvent((username, ev) => hub.sendTo('u:' + username, { type: 'paper', d: ev }));

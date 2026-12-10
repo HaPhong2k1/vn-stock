@@ -96,7 +96,7 @@ export function Admin({ me }: { me: User }) {
               <td>{r.name}</td>
               <td>{r.phone ? <a href={`tel:${r.phone}`}>{r.phone}</a> : '—'}</td>
               <td><select value={r.role} disabled={r.username === me.username} onChange={(e) => patch(r.username, { role: e.target.value })}>
-                <option value="user">Người dùng</option><option value="admin">Quản trị</option></select></td>
+                <option value="user">Người dùng</option><option value="member">Thành viên</option><option value="admin">Quản trị</option></select></td>
               <td>{ago(r.lastLogin)}</td>
               <td>{r.online ? 'đang dùng' : ago(r.lastSeen)}</td>
               <td>{r.sessions}</td>
@@ -121,7 +121,7 @@ export function Admin({ me }: { me: User }) {
           <label>Mật khẩu <input value={nf.password} onChange={(e) => setNf({ ...nf, password: e.target.value })} required minLength={6} /></label>
           <label>Họ tên <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} /></label>
           <label>Số điện thoại <input value={nf.phone} onChange={(e) => setNf({ ...nf, phone: e.target.value })} placeholder="không bắt buộc" /></label>
-          <label>Vai trò <select value={nf.role} onChange={(e) => setNf({ ...nf, role: e.target.value })}><option value="user">Người dùng</option><option value="admin">Quản trị</option></select></label>
+          <label>Vai trò <select value={nf.role} onChange={(e) => setNf({ ...nf, role: e.target.value })}><option value="user">Người dùng</option><option value="member">Thành viên</option><option value="admin">Quản trị</option></select></label>
           <button className="primary">Tạo</button>
         </form>
         <div className="muted note">Người dùng cũng có thể tự đăng ký ở màn đăng nhập — tài khoản tự đăng ký cần bạn bấm "Duyệt" ở trên.</div>

@@ -17,7 +17,7 @@ test('bước giá, ngày T+2', () => {
 });
 
 test('cổ phiếu: mua LO khớp ngay theo giá bán tốt nhất, phí, T+2, bán có thuế', async () => {
-  const st = mkStore(), pt = new PaperTrading(st, storage, quiet, { isOpen: () => true });
+  const st = mkStore(), pt = new PaperTrading(st, storage, quiet, { exSess: () => 'CONT' });
   await pt.init();
   st.set('FPT', { ex: 'HOSE', ref: 100, ceil: 107, floor: 93, last: 100, a: [[100.1, 5000]], b: [[100, 3000]] });
   assert.throws(() => pt.place('u', { sym: 'FPT', side: 'B', price: 100.05, qty: 100 }), /Bước giá/);
@@ -42,7 +42,7 @@ test('cổ phiếu: mua LO khớp ngay theo giá bán tốt nhất, phí, T+2, b
 });
 
 test('phái sinh: Long rồi Short đóng vị thế, lãi lỗ theo điểm × 100.000', async () => {
-  const st = mkStore(), pt = new PaperTrading(st, storage, quiet, { isOpen: () => true });
+  const st = mkStore(), pt = new PaperTrading(st, storage, quiet, { exSess: () => 'CONT' });
   await pt.init();
   st.set('VN30F1M', { ex: 'PS', ref: 1750, ceil: 1872.5, floor: 1627.5, last: 1750, a: [[1750.2, 10]], b: [[1750, 10]] });
   assert.throws(() => pt.place('u', { market: 'stock', sym: 'VN30F1M', side: 'B', price: 1750, qty: 1 }), /phái sinh/);
@@ -60,7 +60,7 @@ test('phái sinh: Long rồi Short đóng vị thế, lãi lỗ theo điểm × 
 
 test('loại lệnh theo sàn: HOSE có MP/ATO/ATC, HNX có MOK/MAK/MTL, UPCOM chỉ LO; ATO/ATC khớp theo phiên', async () => {
   const st = mkStore(); let sess = 'PRE_OPEN';
-  const pt = new PaperTrading(st, storage, quiet, { isOpen: () => sess === 'CONTINUOUS', session: () => sess });
+  const pt = new PaperTrading(st, storage, quiet, { exSess: () => sess });
   await pt.init();
   st.set('FPT', { ex: 'HOSE', ref: 100, ceil: 107, floor: 93, last: 100, open: 0, a: [[100.1, 500]], b: [[100, 500]] });
   st.set('SHS', { ex: 'HNX', ref: 20, ceil: 22, floor: 18, last: 20, a: [], b: [[19.9, 500]] });
@@ -69,7 +69,7 @@ test('loại lệnh theo sàn: HOSE có MP/ATO/ATC, HNX có MOK/MAK/MTL, UPCOM c
   assert.throws(() => pt.place('u', { sym: 'SHS', side: 'B', type: 'ATO', qty: 100 }), /HNX không có lệnh ATO/);
   const ato = pt.place('u', { sym: 'FPT', side: 'B', type: 'ATO', qty: 100 });
   assert.equal(ato.status, 'PENDING'); assert.equal(ato.price, 107); // giữ tiền theo giá trần
-  sess = 'CONTINUOUS'; st.set('FPT', { open: 100.5, last: 100.5 }); pt.auctionCheck();
+  sess = 'CONT'; st.set('FPT', { open: 100.5, last: 100.5 }); pt.auctionCheck();
   assert.equal(ato.status, 'FILLED'); assert.equal(ato.avgFill, 100.5); // khớp giá mở cửa
   // HNX: MOK không có đối ứng => huỷ; MTL không có đối ứng => chuyển LO giá khớp gần nhất
   const mok = pt.place('u', { sym: 'SHS', side: 'B', type: 'MOK', qty: 100 });
@@ -78,13 +78,13 @@ test('loại lệnh theo sàn: HOSE có MP/ATO/ATC, HNX có MOK/MAK/MTL, UPCOM c
   assert.equal(mtl.type, 'LO'); assert.equal(mtl.price, 20); assert.equal(mtl.status, 'PENDING');
   // ATC khớp giá đóng cửa sau 14:45
   const atc = pt.place('u', { sym: 'FPT', side: 'B', type: 'ATC', qty: 100 });
-  sess = 'PUT_THROUGH'; st.set('FPT', { last: 101 }); pt.auctionCheck();
+  sess = 'CLOSED'; st.set('FPT', { last: 101 }); pt.auctionCheck();
   assert.equal(atc.status, 'FILLED'); assert.equal(atc.avgFill, 101);
 });
 
 test('lệnh điều kiện: dừng mua, chốt lời/cắt lỗ, trailing stop; GTD; xin cấp lại vốn chờ duyệt', async () => {
   const st = mkStore();
-  const pt = new PaperTrading(st, storage, quiet, { isOpen: () => true, session: () => 'CONTINUOUS' });
+  const pt = new PaperTrading(st, storage, quiet, { exSess: () => 'CONT' });
   await pt.init();
   st.set('HPG', { ex: 'HOSE', ref: 20, ceil: 21.4, floor: 18.6, last: 20, a: [[20.05, 9e5]], b: [[20, 9e5]] });
   assert.throws(() => pt.place('u', { sym: 'HPG', side: 'B', type: 'STOP', trigger: 19.5, qty: 100 }), /phải cao hơn/);
@@ -112,4 +112,29 @@ test('lệnh điều kiện: dừng mua, chốt lời/cắt lỗ, trailing stop;
   assert.equal(pt.resetRequests()[0].status, 'PENDING');
   await pt.resolveReset('u', true, 'admin');
   const v = pt.view('u'); assert.equal(v.capital, 500e6); assert.equal(v.cash, 500e6); assert.equal(v.resetReq.status, 'APPROVED');
+});
+
+test('phiên theo từng sàn: phái sinh trong ATC không khớp liên tục, không đặt lệnh thị trường, khớp giá đóng cửa sau 14:45', async () => {
+  const st = mkStore(); const ses = { PS: 'ATC', HOSE: 'ATC', HNX: 'ATC', UPCOM: 'CONT' };
+  const pt = new PaperTrading(st, storage, quiet, { exSess: (ex) => ses[ex] });
+  await pt.init();
+  st.set('VN30F1M', { ex: 'PS', ref: 1300, ceil: 1391, floor: 1209, last: 1300, a: [[1300.5, 50]], b: [[1300, 50]] });
+  st.set('ABC', { ex: 'UPCOM', ref: 10, ceil: 11.5, floor: 8.5, last: 10, a: [[10.1, 500]], b: [[10, 500]] });
+  assert.throws(() => pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'MTL', qty: 1 }), /chỉ đặt được trong phiên khớp lệnh liên tục/);
+  const lo = pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'LO', price: 1299, qty: 1 });
+  assert.equal(lo.status, 'PENDING'); // bid 1300 >= 1299 nhưng đang ATC => không khớp ngay
+  st.set('VN30F1M', { last: 1298, b: [[1298, 50]] }); assert.equal(lo.status, 'PENDING');
+  assert.throws(() => pt.cancel('u', lo.id), /Không được huỷ lệnh trong phiên ATC/);
+  const atc = pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'ATC', qty: 1 });
+  // UPCOM vẫn khớp liên tục đến 15:00
+  const up = pt.place('u', { sym: 'ABC', side: 'B', type: 'LO', price: 10.1, qty: 100 });
+  assert.equal(up.status, 'FILLED');
+  ses.PS = 'CLOSED'; st.set('VN30F1M', { last: 1301 }); pt.auctionCheck();
+  assert.equal(lo.status, 'FILLED'); assert.equal(lo.avgFill, 1301); // khớp giá đóng cửa
+  assert.equal(atc.status, 'FILLED'); assert.equal(atc.avgFill, 1301);
+  // ngoài giờ: lệnh LO được nhận cho phiên kế tiếp, không khớp hôm nay
+  const nxt = pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'B', type: 'LO', price: 1301, qty: 1 });
+  assert.notEqual(nxt.day, atc.day); assert.equal(nxt.status, 'PENDING');
+  pt.auctionCheck(); assert.equal(nxt.status, 'PENDING');
+  // hết ATO: lệnh ATO không khớp được (không có giá mở cửa) sẽ bị huỷ khi đóng cửa
 });

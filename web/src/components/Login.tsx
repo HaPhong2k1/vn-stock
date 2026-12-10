@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import App from '../App';
 import { feed } from '../lib/feed';
 import { normPhone, type User } from '../lib/api';
+import { setMeRole } from '../lib/me';
 
 type Me = { user: User } | { setup: boolean } | null;
 
@@ -20,6 +21,7 @@ export function Root() {
     return () => removeEventListener('auth-required', f);
   }, []);
   const user = me && 'user' in me ? me.user : null;
+  setMeRole(user?.role);
   useEffect(() => { if (user) feed.connect(); }, [user]);
 
   if (!me) return <div className="login-wrap"><div className="login-card muted">Đang tải…</div></div>;
@@ -30,7 +32,10 @@ export function Root() {
 function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [f, setF] = useState({ username: '', password: '', password2: '', name: '', note: '', phone: '' });
-  const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
+  const [msg, setMsg] = useState<{ ok?: string; err?: string }>(() => {
+    let k = false; try { k = !!sessionStorage.getItem('kicked'); sessionStorage.removeItem('kicked'); } catch {}
+    return k ? { err: 'Tài khoản của bạn vừa đăng nhập ở thiết bị/trình duyệt khác nên phiên này đã bị đăng xuất. Mỗi tài khoản chỉ được đăng nhập ở một nơi.' } : {};
+  });
   const [busy, setBusy] = useState(false);
   const isReg = setup || mode === 'register';
 

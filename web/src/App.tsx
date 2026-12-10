@@ -6,6 +6,7 @@ import { IndexBar } from './components/IndexBar';
 import { StatusBar } from './components/StatusBar';
 import { PriceBoard } from './components/PriceBoard';
 import { StockDetail } from './components/StockDetail';
+import { MarketInfo } from './components/MarketInfo';
 import { Screener } from './components/Screener';
 import { Alerts } from './components/Alerts';
 import { Toasts } from './components/Toasts';
@@ -19,7 +20,8 @@ import { startNotices, useNotices } from './lib/notices';
 // Menu dọc bên trái
 const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
   { k: 'board', icon: '📊', label: 'Bảng giá' },
-  { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu' },
+  { k: 'market', icon: '🌐', label: 'Thông tin thị trường' },
+  { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu', admin: true },
   { k: 'trade', icon: '💹', label: 'Giao dịch' },
   { k: 'alerts', icon: '🔔', label: 'Cảnh báo' },
   { k: 'admin', icon: '👥', label: 'Quản trị', admin: true },
@@ -43,7 +45,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   useEffect(() => { if (tab === 'WATCH' && wl.lists[0]) setTab('WL:' + wl.lists[0].id); else if (tab.startsWith('WL:') && !curWl && wl.lists[0]) setTab('WL:' + wl.lists[0].id); }, [tab, wl.lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
-  const [view, setViewRaw] = useState<string>(() => { try { return localStorage.getItem('view') || 'board'; } catch { return 'board'; } });
+  const [view, setViewRaw] = useState<string>(() => { let v = 'board'; try { v = localStorage.getItem('view') || 'board'; } catch { /* */ } return v === 'screener' && user.role !== 'admin' ? 'board' : v; });
   const setView = (v: string) => { setViewRaw(v); try { localStorage.setItem('view', v); } catch { /* */ } };
   const [navMini, setNavMini] = useState(() => { try { return localStorage.getItem('navMini') === '1'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('navMini', navMini ? '1' : '0'); } catch { /* */ } }, [navMini]);
@@ -116,7 +118,8 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       </nav>}
       <main className={pick ? `with-detail${wide ? ' wide' : ''}` : ''}>
         {view === 'board' && <PriceBoard syms={syms} watch={watchSet} onPick={openFull} onToggleWatch={toggleWatch} />}
-        {view === 'screener' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
+        {view === 'screener' && user.role === 'admin' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
+        {view === 'market' && <MarketInfo onPick={openFull} />}
         {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} isAdmin={user.role === 'admin'} />}
         {view === 'admin' && user.role === 'admin' && <Admin me={user} />}
         {view === 'alerts' && <Alerts initialSym={alertSym} onPick={setPick} onGo={setView} />}

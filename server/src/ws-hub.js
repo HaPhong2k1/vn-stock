@@ -71,6 +71,6 @@ export function createHub(server, store, provider, log = console, { authenticate
     /** Danh sách kết nối đang mở (mỗi tab trình duyệt = 1 kết nối) */
     online: () => [...wss.clients].filter((ws) => ws.readyState === 1).map((ws) => ({ user: ws.user || '', since: ws.since, ip: ws.ip, ua: ws.ua, subs: ws.subs.size })),
     /** Ngắt kết nối của 1 người (bị khoá / đăng xuất từ xa) hoặc 1 phiên */
-    kick: (pred) => { for (const ws of wss.clients) if (pred(ws)) ws.close(4401, 'auth'); },
+    kick: (pred, code = 4401, why = 'auth') => { for (const ws of wss.clients) if (pred(ws)) ws.close(code, why); },
   };
 }

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { sessionOf } from './market-hours.js';
+import { exSession } from './market-hours.js';
 import { vnDate } from './daily.js';
 
 /**
@@ -41,7 +41,10 @@ export function addTradingDays(day, n) {
   while (n > 0) { d.setUTCDate(d.getUTCDate() + 1); if (![0, 6].includes(d.getUTCDay())) n--; }
   return d.toISOString().slice(0, 10);
 }
-const matchable = () => ['ATO', 'CONTINUOUS', 'ATC'].includes(sessionOf());
+const HAS_ATO = (ex) => ex === 'HOSE' || ex === 'PS';
+const HAS_ATC = (ex) => ex === 'HOSE' || ex === 'HNX' || ex === 'PS';
+const EX_VN = (ex) => (ex === 'PS' ? 'phái sinh' : ex);
+const SESS_VN = { PRE_OPEN: 'trước giờ mở cửa', ATO: 'phiên ATO', CONT: 'khớp lệnh liên tục', BREAK: 'nghỉ trưa', ATC: 'phiên ATC', CLOSED: 'ngoài giờ giao dịch' };
 
 /**
  * Loại lệnh theo sàn (quy định hiện hành):
@@ -56,8 +59,9 @@ const MARKET_TYPES = ['MP', 'MOK', 'MAK', 'MTL'];
 const TYPE_VN = { LO: 'Lệnh giới hạn', ATO: 'Lệnh mở cửa', ATC: 'Lệnh đóng cửa', MP: 'Lệnh thị trường', MOK: 'Khớp toàn bộ hoặc huỷ', MAK: 'Khớp và huỷ phần còn lại', MTL: 'Thị trường chuyển giới hạn' };
 
 export class PaperTrading {
-  constructor(store, storage, log = console, { isOpen = matchable, session = sessionOf } = {}) {
-    this.store = store; this.storage = storage; this.log = log; this.isOpen = isOpen; this.session = session;
+  /** exSess(ex) -> PRE_OPEN | ATO | CONT | BREAK | ATC | CLOSED (phiên hiện tại của từng sàn; test có thể thay thế) */
+  constructor(store, storage, log = console, { exSess = (ex) => exSession(ex) } = {}) {
+    this.store = store; this.storage = storage; this.log = log; this.exSess = exSess;
     this.accounts = new Map();   // username -> account
     this.bySym = new Map();      // sym -> Set(username) có lệnh chờ
     this.dirty = new Set();
@@ -76,7 +80,7 @@ export class PaperTrading {
       for (const o of a.orders) if (o.status === 'PENDING' || o.status === 'WAITING') this.watch(o.sym, a.username);
     }
     this.dayRoll();
-    this.log.info(`[paper] ${this.accounts.size} tài khoản giả lập`);
+    this.log.info(`[paper] ${this.accounts.size} tài khoản giao dịch`);
   }
   watch(sym, u) { if (!this.bySym.has(sym)) this.bySym.set(sym, new Set()); this.bySym.get(sym).add(u); }
   async flush() {
@@ -87,7 +91,7 @@ export class PaperTrading {
   newAccount(username, capital = RULES.defaultCapital) {
     const a = { username, capital, cash: 0, createdAt: Date.now(), updatedAt: Date.now(), day: vnDate(),
       stocks: {}, ps: {}, orders: [], trades: [], ledger: [], nav: [], realized: 0, fees: 0 };
-    this.ledger(a, 'DEPOSIT', capital, `Nạp vốn giả lập ${capital.toLocaleString('vi-VN')}đ`);
+    this.ledger(a, 'DEPOSIT', capital, `Nạp vốn ${capital.toLocaleString('vi-VN')}đ`);
     return a;
   }
   get(username) {
@@ -185,10 +189,13 @@ export class PaperTrading {
     // ----- Lệnh điều kiện: lưu ở trạng thái CHỜ KÍCH HOẠT, kiểm tra sức mua/cổ phiếu khi kích hoạt
     if (COND_KINDS.includes(type)) return this.placeCond(a, { ...body, market, sym, side, qty, kind: type }, st);
     if (!allowed.includes(type)) throw err(400, `Sàn ${st.ex === 'PS' ? 'phái sinh' : st.ex} không có lệnh ${type}. Các lệnh được phép: ${allowed.join(', ')}`);
-    const sess = this.session();
-    if (type === 'ATO' && !['PRE_OPEN', 'ATO'].includes(sess) && !body._force) throw err(400, 'Lệnh ATO chỉ đặt được trước 9:15 (phiên mở cửa)');
-    if (type === 'ATC' && !['CONTINUOUS', 'ATC', 'BREAK'].includes(sess) && !body._force) throw err(400, 'Lệnh ATC chỉ đặt được trong phiên (trước 14:45)');
-    if (MARKET_TYPES.includes(type) && !this.isOpen()) throw err(400, `Lệnh ${type} (thị trường) chỉ đặt được trong giờ khớp lệnh liên tục`);
+    // ----- Thời gian đặt lệnh theo phiên của từng sàn
+    const sess = this.exSess(st.ex);
+    if (type === 'ATO' && !['PRE_OPEN', 'ATO', 'CLOSED'].includes(sess))
+      throw err(400, `Lệnh ATO chỉ đặt trước hoặc trong phiên mở cửa (${st.ex === 'PS' ? 'phái sinh 8:45–9:00' : 'HOSE 9:00–9:15'}); hiện đang ${SESS_VN[sess]}`);
+    if (type === 'ATC' && !['PRE_OPEN', 'ATO', 'CONT', 'BREAK', 'ATC', 'CLOSED'].includes(sess)) throw err(400, 'Lệnh ATC chỉ đặt được trước 14:45');
+    if (MARKET_TYPES.includes(type) && sess !== 'CONT')
+      throw err(400, `Lệnh ${type} (thị trường) chỉ đặt được trong phiên khớp lệnh liên tục của sàn ${EX_VN(st.ex)}; hiện đang ${SESS_VN[sess]}`);
     if ((market === 'ps') !== (st.ex === 'PS')) throw err(400, market === 'ps' ? `${sym} không phải hợp đồng phái sinh` : `${sym} là phái sinh — chọn tab Phái sinh`);
     if (!(qty > 0)) throw err(400, 'Khối lượng không hợp lệ');
     if (market === 'stock' && qty % 100) throw err(400, 'Khối lượng phải là bội số của 100 (lô chẵn)');
@@ -221,11 +228,15 @@ export class PaperTrading {
       if (need > bp + 1) throw err(400, `Không đủ tiền ký quỹ: cần ${Math.round(need).toLocaleString('vi-VN')}đ, sức mua ${Math.round(bp).toLocaleString('vi-VN')}đ`);
     }
     const validUntil = this.validUntil(body, type);
-    const o = { id: crypto.randomUUID().slice(0, 8), at: Date.now(), day: vnDate(), market, sym, side, type, price, qty, filled: 0, avgFill: 0, status: 'PENDING', note: '', validUntil, parent };
+    // Ngoài giờ (sau đóng cửa / cuối tuần): lệnh được ghi nhận cho phiên giao dịch kế tiếp
+    const day = sess === 'CLOSED' ? addTradingDays(vnDate(), 1) : vnDate();
+    const o = { id: crypto.randomUUID().slice(0, 8), at: Date.now(), day, market, sym, side, type, price, qty, filled: 0, avgFill: 0, status: 'PENDING', note: day !== vnDate() ? `Lệnh cho phiên ${day.split('-').reverse().join('/')}` : '', validUntil, parent };
+    // lệnh vào sổ trước khi hết phiên mở cửa tham gia khớp ATO (sàn có ATO)
+    if (HAS_ATO(st.ex) && ['PRE_OPEN', 'ATO', 'CLOSED'].includes(sess)) o.auct = 'ATO';
     a.orders.unshift(o);
     if (a.orders.length > MAX_ORDERS) a.orders.length = MAX_ORDERS;
     this.watch(sym, username);
-    if (this.isOpen() && type !== 'ATO' && type !== 'ATC') this.tryMatch(a, o, st, true);
+    if (sess === 'CONT' && type !== 'ATO' && type !== 'ATC') this.tryMatch(a, o, st, true);
     this.touch(a);
     return o;
   }
@@ -301,15 +312,39 @@ export class PaperTrading {
     }
   }
 
-  /** ATO khớp tại giá mở cửa khi hết phiên ATO; ATC khớp tại giá đóng cửa sau 14:45 */
+  /**
+   * Khớp lệnh định kỳ (mô phỏng):
+   *  - Hết phiên ATO (HOSE 9:15, phái sinh 9:00): lệnh ATO và lệnh LO vào sổ trước đó có giá phù hợp khớp tại giá mở cửa;
+   *    lệnh ATO không khớp bị huỷ.
+   *  - Hết phiên ATC (14:45, HOSE/HNX/phái sinh): lệnh ATC và lệnh LO còn chờ có giá phù hợp khớp tại giá đóng cửa;
+   *    lệnh ATC không khớp bị huỷ. UPCOM không có ATC.
+   *  - Trong phiên ATO/ATC không khớp liên tục.
+   */
+  auction(a, o, st, sess) {
+    const today = vnDate();
+    if (o.status !== 'PENDING' || o.day > today) return;
+    const ex = st.ex, open = num(st.open), close = num(st.last);
+    const cross = (px) => o.type === 'ATO' || o.type === 'ATC' || (o.side === 'B' ? o.price >= px - 1e-9 : o.price <= px + 1e-9);
+    if (o.auct === 'ATO' && o.day === today && !['PRE_OPEN', 'ATO'].includes(sess)) {
+      if (open && (o.type === 'ATO' || o.type === 'LO') && cross(open)) { this.fill(a, o, open, st); o.note = 'Khớp phiên ATO (giá mở cửa)'; return; }
+      if (!open && sess !== 'CLOSED') return; // chưa có giá mở cửa: chờ dữ liệu
+      delete o.auct;
+      if (o.type === 'ATO') { o.status = 'CANCELLED'; o.note = 'Lệnh ATO không khớp → tự huỷ sau phiên mở cửa'; }
+      this.touch(a);
+    }
+    if (sess === 'CLOSED' && HAS_ATC(ex) && o.atcDay !== today && (o.type === 'ATC' || o.type === 'LO')) {
+      if (!close) return;
+      o.atcDay = today;
+      if (cross(close)) { this.fill(a, o, close, st); o.note = 'Khớp phiên ATC (giá đóng cửa)'; return; }
+      if (o.type === 'ATC') { o.status = 'CANCELLED'; o.note = 'Lệnh ATC không khớp → tự huỷ cuối phiên'; }
+      this.touch(a);
+    }
+  }
   auctionCheck() {
-    const sess = this.session();
     for (const a of this.accounts.values()) for (const o of a.orders) {
-      if (o.status !== 'PENDING' || (o.type !== 'ATO' && o.type !== 'ATC') || o.day !== vnDate()) continue;
+      if (o.status !== 'PENDING') continue;
       const st = this.store.stocks.get(o.sym);
-      if (!st) continue;
-      if (o.type === 'ATO' && ['CONTINUOUS', 'BREAK', 'ATC', 'PUT_THROUGH'].includes(sess) && num(st.open)) this.fill(a, o, num(st.open), st);
-      if (o.type === 'ATC' && ['PUT_THROUGH', 'CLOSED'].includes(sess) && num(st.last)) this.fill(a, o, num(st.last), st);
+      if (st) this.auction(a, o, st, this.exSess(st.ex));
     }
   }
 
@@ -318,6 +353,10 @@ export class PaperTrading {
     const o = a.orders.find((x) => x.id === id);
     if (!o) throw err(404, 'Không tìm thấy lệnh');
     if (o.status !== 'PENDING' && o.status !== 'WAITING') throw err(400, 'Lệnh đã khớp, đã kích hoạt hoặc đã huỷ');
+    if (o.status === 'PENDING' && o.day === vnDate()) {
+      const ex = this.store.stocks.get(o.sym)?.ex, sess = ex && this.exSess(ex);
+      if (sess === 'ATO' || sess === 'ATC') throw err(400, `Không được huỷ lệnh trong ${SESS_VN[sess]} của sàn ${EX_VN(ex)}`);
+    }
     o.status = 'CANCELLED'; o.note = 'Huỷ bởi người dùng';
     this.touch(a);
     return o;
@@ -325,13 +364,15 @@ export class PaperTrading {
 
   // ---------- khớp lệnh
   matchSym(sym) {
-    if (!this.isOpen()) return;
     const st = this.store.stocks.get(sym), users = this.bySym.get(sym);
     if (!st || !users) return;
+    const sess = this.exSess(st.ex), today = vnDate();
     for (const u of [...users]) {
       const a = this.accounts.get(u);
+      if (a) for (const o of a.orders) if (o.sym === sym && o.status === 'PENDING') this.auction(a, o, st, sess); // khớp định kỳ trước
+      if (sess !== 'CONT') { if (!a) users.delete(u); continue; } // chỉ khớp liên tục / kích hoạt lệnh điều kiện trong phiên liên tục
       if (a) this.checkConds(a, st);
-      const pend = a ? a.orders.filter((o) => o.sym === sym && o.status === 'PENDING' && o.type !== 'ATO' && o.type !== 'ATC') : [];
+      const pend = a ? a.orders.filter((o) => o.sym === sym && o.status === 'PENDING' && o.day <= today && !o.auct && o.type !== 'ATO' && o.type !== 'ATC') : [];
       const waiting = a ? a.orders.some((o) => o.sym === sym && (o.status === 'WAITING' || (o.status === 'PENDING' && (o.type === 'ATO' || o.type === 'ATC')))) : false;
       if (!pend.length && !waiting) { users.delete(u); continue; }
       for (const o of pend.reverse()) this.tryMatch(a, o, st, false);
@@ -445,7 +486,7 @@ export class PaperTrading {
     const nav = a.cash + stockValue + psUnreal;
     const prevNav = a.nav.length ? a.nav[a.nav.length - 1].nav : a.capital;
     return {
-      username, capital: a.capital, createdAt: a.createdAt, resets: a.resets || 0, resetReq: a.resetReq || null, rules: RULES, session: sessionOf(), canMatch: this.isOpen(),
+      username, capital: a.capital, createdAt: a.createdAt, resets: a.resets || 0, resetReq: a.resetReq || null, rules: RULES, sessions: Object.fromEntries(['HOSE', 'HNX', 'UPCOM', 'PS'].map((ex) => [ex, this.exSess(ex)])),
       cash: a.cash, buyingPower: this.buyingPower(a), holdCash: holds.cash, stockValue, psUnreal, psMargin, nav,
       pnl: nav - a.capital, pnlPct: ((nav - a.capital) / a.capital) * 100, todayPnl: nav - prevNav, realized: a.realized, fees: a.fees,
       stocks, ps,

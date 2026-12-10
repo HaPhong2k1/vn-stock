@@ -22,6 +22,7 @@ import { Auth, COOKIE, readCookie } from './auth.js';
 import { PaperTrading } from './paper.js';
 import { TrendMa, TM_KEYS } from './trendma.js';
 import { SECTORS } from '../../shared/sectors.js';
+import { MarketInfo } from './market-info.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 
@@ -40,7 +41,7 @@ await alerts.init();
 const auth = new Auth(storage);
 await auth.init();
 // PAPER_ALWAYS_OPEN=1: chỉ để thử nghiệm ngoài giờ (khớp lệnh giả lập cả khi thị trường đóng cửa)
-const paper = new PaperTrading(store, storage, console, process.env.PAPER_ALWAYS_OPEN === '1' ? { isOpen: () => true } : {});
+const paper = new PaperTrading(store, storage, console, process.env.PAPER_ALWAYS_OPEN === '1' ? { exSess: () => 'CONT' } : {});
 await paper.init();
 const app = express();
 app.set('trust proxy', 1); // Render đứng sau proxy HTTPS
@@ -72,6 +73,7 @@ app.get('/api/auth/me', (req, res) => {
 });
 app.post('/api/auth/login', asyncH(async (req, res) => {
   const { token, user } = await auth.login(req.body?.username, req.body?.password, { ip: ipOf(req), ua: req.get('user-agent') });
+  hub.kick((ws) => ws.user === user.username, 4402, 'elsewhere'); // đẩy phiên ở trình duyệt khác ra
   setCookie(req, res, token, 30 * 86400);
   return { user: auth.publicUser(user) };
 }));
@@ -136,7 +138,7 @@ app.get('/api/me/notices', asyncH(async (req) => {
     const ok = rr.status === 'APPROVED';
     out.push({ id: `reset:${rr.doneAt}`, at: rr.doneAt, kind: ok ? 'ok' : 'bad', view: 'trade',
       title: ok ? 'Yêu cầu cấp lại vốn đã được duyệt' : 'Yêu cầu cấp lại vốn bị từ chối',
-      body: ok ? `Tài khoản giả lập đã được làm lại với vốn ${Math.round(rr.capital).toLocaleString('vi-VN')}đ` : 'Quản trị viên đã từ chối yêu cầu. Bạn có thể gửi lại yêu cầu khác.' });
+      body: ok ? `Tài khoản giao dịch đã được làm lại với vốn ${Math.round(rr.capital).toLocaleString('vi-VN')}đ` : 'Quản trị viên đã từ chối yêu cầu. Bạn có thể gửi lại yêu cầu khác.' });
   }
   if (me.role === 'admin') {
     for (const r of paper.resetRequests().filter((x) => x.status === 'PENDING'))
@@ -220,6 +222,7 @@ const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.
 let scrCache = { at: 0, json: '', gz: null };
 app.get('/api/screener', (req, res) => {
   try {
+    adminOnly(req); // Bộ lọc & Tín hiệu: chỉ quản trị viên
     if (Date.now() - scrCache.at > 2000) {
       const json = JSON.stringify({ asOf: daily.asOf, loading: daily.loading, progress: daily.progress, rows: analytics.rows() });
       scrCache = { at: Date.now(), json, gz: zlib.gzipSync(json, { level: 6 }) };
@@ -227,7 +230,7 @@ app.get('/api/screener', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store');
     if (/\bgzip\b/.test(req.get('accept-encoding') || '')) { res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); return res.end(scrCache.gz); }
     res.end(scrCache.json);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 app.get('/api/signals', wrap(() => analytics.signals));
 app.get('/api/alerts/types', wrap(() => Object.fromEntries(Object.entries(ALERT_TYPES).map(([k, v]) => [k, { label: v.label, kind: v.kind }]))));
@@ -259,6 +262,7 @@ app.get('/api/symbols', wrap(() => [
 const TF = new Set([60, 300, 900, 1800, 3600, 86400]);
 app.get('/api/footprint', async (req, res) => {
   try {
+    adminOnly(req); // Footprint: chỉ quản trị viên
     const tf = Number(req.query.tf) || 60;
     if (!TF.has(tf)) throw Object.assign(new Error('tf không hợp lệ'), { status: 400 });
     // scope=hist&days=N: các phiên TRƯỚC (từ database, N phiên gần nhất); mặc định: phiên hôm nay
@@ -276,6 +280,8 @@ app.get('/api/trades', async (req, res) => {
   try { res.json(await ticks.trades(String(req.query.symbol || '').toUpperCase(), Number(req.query.limit) || 100)); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+const marketInfo = new MarketInfo({ store, daily, getHistory, sectors: SECTORS });
+app.get('/api/market', asyncH(async () => marketInfo.get()));
 app.get('/api/indices', (_req, res) => res.json([...store.indices.values()]));
 app.get('/api/history', async (req, res) => {
   try { res.json(await getHistory(req.query)); }

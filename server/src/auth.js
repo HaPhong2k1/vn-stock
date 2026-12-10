@@ -92,6 +92,8 @@ export class Auth {
     const token = crypto.randomBytes(32).toString('base64url');
     const s = { id: sha(token), username: u.username, created: Date.now(), expires: Date.now() + SESSION_DAYS * 86400_000,
       lastSeen: Date.now(), ip: meta.ip || '', ua: String(meta.ua || '').slice(0, 160) };
+    // 1 tài khoản chỉ 1 phiên đăng nhập: đăng nhập nơi mới => phiên cũ (trình duyệt khác) bị đăng xuất
+    await this.logoutUser(u.username);
     this.sessions.set(s.id, s);
     u.lastLogin = Date.now(); u.lastSeen = Date.now();
     await Promise.all([this.storage.sessionSave(s), this.storage.userSave(u)]);

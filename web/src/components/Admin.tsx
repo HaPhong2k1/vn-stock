@@ -55,14 +55,14 @@ export function Admin({ me }: { me: User }) {
 
       {resets.some((r) => r.status === 'PENDING') && (
         <section className="card">
-          <h3>💰 Yêu cầu cấp lại vốn giao dịch giả lập ({resets.filter((r) => r.status === 'PENDING').length})</h3>
+          <h3>💰 Yêu cầu cấp lại vốn giao dịch ({resets.filter((r) => r.status === 'PENDING').length})</h3>
           <table className="grid">
             <thead><tr><th>Tài khoản</th><th>Vốn hiện tại</th><th>NAV hiện tại</th><th>Lãi/lỗ</th><th>Số lệnh</th><th>Xin cấp</th><th>Lý do</th><th>Gửi lúc</th><th /></tr></thead>
             <tbody>{resets.filter((r) => r.status === 'PENDING').map((r) => (
               <tr key={r.user}><td><b>{r.user}</b> <span className="muted">{r.name}</span></td><td>{r.capitalNow.toLocaleString('vi-VN')}</td><td>{r.curNav.toLocaleString('vi-VN')}</td>
                 <td className={r.curNav >= r.capitalNow ? 'c-up' : 'c-down'}>{(((r.curNav - r.capitalNow) / r.capitalNow) * 100).toFixed(2)}%</td><td>{r.trades}</td>
                 <td><b>{r.capital.toLocaleString('vi-VN')}</b></td><td className="muted">{r.note}</td><td>{ago(r.at)}</td>
-                <td><div className="row-act"><button className="primary" onClick={() => confirm(`Duyệt: làm lại tài khoản giả lập của "${r.user}" với vốn ${r.capital.toLocaleString('vi-VN')}đ?`) && act(() => api(`/admin/paper-resets/${r.user}`, { method: 'POST', body: { approve: true } }))}>✓ Duyệt</button>
+                <td><div className="row-act"><button className="primary" onClick={() => confirm(`Duyệt: làm lại tài khoản giao dịch của "${r.user}" với vốn ${r.capital.toLocaleString('vi-VN')}đ?`) && act(() => api(`/admin/paper-resets/${r.user}`, { method: 'POST', body: { approve: true } }))}>✓ Duyệt</button>
                   <button onClick={() => act(() => api(`/admin/paper-resets/${r.user}`, { method: 'POST', body: { approve: false } }))}>✕ Từ chối</button></div></td></tr>
             ))}</tbody>
           </table>

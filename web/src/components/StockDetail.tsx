@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { isAdmin } from '../lib/me';
 import { createChart, type IChartApi, type ISeriesApi, type SeriesMarker, type UTCTimestamp, LineStyle, PriceScaleMode } from 'lightweight-charts';
 import { sma, rsi, macd, bollinger, crossUp, crossDown } from '../../../shared/indicators.js';
 import { useStock } from '../lib/hooks';
@@ -213,14 +214,15 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const s = useRef<Record<string, any>>({});
   const bars = useRef<Bar[]>([]);
   const lastTot = useRef(0);
-  const [smcS, setSmcS] = useState<SmcSettings>(() => load('smc', SMC_UI_DEFAULTS));
+  const admin = isAdmin(); // SMC / Sóng thần / Footprint: chỉ quản trị viên
+  const [smcS, setSmcS] = useState<SmcSettings>(() => ({ ...load('smc', SMC_UI_DEFAULTS), ...(admin ? {} : { enabled: false }) }));
   const [ema, setEma] = useState(() => load('emaCross', { enabled: false, showBt: false }));
   const [bt, setBt] = useState<BtOptions>(() => load('btOpts', BT_DEFAULTS as BtOptions));
   const [btRes, setBtRes] = useState<BtResult | null>(null);
   const [smcOpen, setSmcOpen] = useState(false);
   useEffect(() => saveLS('smc', smcS), [smcS]);
   // ---- Elliott Wave Analyzer Pro (Sóng thần)
-  const [ewS, setEwS] = useState<EwOptions & { enabled: boolean }>(() => load('ew', { ...EW_DEFAULTS, enabled: false }));
+  const [ewS, setEwS] = useState<EwOptions & { enabled: boolean }>(() => ({ ...load('ew', { ...EW_DEFAULTS, enabled: false }), ...(admin ? {} : { enabled: false }) }));
   useEffect(() => saveLS('ew', ewS), [ewS]);
   const [ewOpen, setEwOpen] = useState(false);
   const [ewRes, setEwRes] = useState<EwResult | null>(null);
@@ -243,7 +245,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   useEffect(() => saveLS('btOpts', { ...bt, end: undefined }), [bt]);
   const overlay = useRef<HTMLCanvasElement>(null);
   const drawState = useRef<{ smc: any; idx: Map<number, number>; fill: any; fp: FpDraw | null; ew?: EwResult | null }>({ smc: null, idx: new Map(), fill: null, fp: null });
-  const [fpS, setFpS] = useState<FpSettings>(() => load('fp', FP_UI_DEFAULTS));
+  const [fpS, setFpS] = useState<FpSettings>(() => ({ ...load('fp', FP_UI_DEFAULTS), ...(admin ? {} : { enabled: false }) }));
   useEffect(() => saveLS('fp', fpS), [fpS]);
   const [fpOpen, setFpOpen] = useState(false);
   const [fpInfo, setFpInfo] = useState<{ n: number; est: number; days?: number; err?: string } | null>(null);
@@ -782,7 +784,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     setOv(PLAIN_OV); setTmS({ ...tmS, enabled: false });
     setInds([]); setOsc('rsi'); setSmcS({ ...smcS, enabled: false }); setEwS({ ...ewS, enabled: false }); setFpS({ ...fpS, enabled: false }); setEma({ ...ema, enabled: false, showBt: false });
   };
-  const builtins: BuiltIn[] = [
+  const builtins: BuiltIn[] = ([
     ...MAS.map((m) => ({ id: m.k, name: `MA ${m.n}`, desc: `Trung bình động đơn giản ${m.n} kỳ`, on: !!ov[m.k], toggle: () => setOv((o: any) => ({ ...o, [m.k]: !o[m.k] })), group: 'overlay' as const })),
     { id: 'bb', name: 'Bollinger Bands (20, 2)', desc: 'Dải biến động quanh MA20', on: !!ov.bb, toggle: () => setOv((o: any) => ({ ...o, bb: !o.bb })), group: 'overlay' },
     { id: 'sig', name: 'Tín hiệu MUA/BÁN cắt MA20', desc: 'Mũi tên khi giá đóng cửa cắt MA20', on: !!ov.signals, toggle: () => setOv((o: any) => ({ ...o, signals: !o.signals })), group: 'overlay' },
@@ -790,7 +792,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     { id: 'ew', name: 'Sóng thần (Elliott Wave Analyzer Pro)', desc: 'Sóng Elliott 1-5 / A-B-C / tam giác / WXY, vùng MUA-BÁN, mục tiêu, dừng lỗ, khuyến nghị', on: ewS.enabled, toggle: () => setEwS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'fp', name: 'Footprint (Bid x Ask)', desc: 'KL mua/bán chủ động theo từng mức giá', on: fpS.enabled, toggle: () => setFpS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'emax', name: `EMA cross ${bt.fast}/${bt.slow} BUY/SELL + Backtest`, desc: 'Chiến lược giao cắt EMA (che_trader)', on: ema.enabled, toggle: () => setEma((v: any) => ({ ...v, enabled: !v.enabled })), group: 'special' },
-  ];
+  ] as BuiltIn[]).filter((b) => admin || !['smc', 'ew', 'fp'].includes(b.id));
 
   // Tải dữ liệu footprint & cập nhật định kỳ (3s khung phút, 5s khung ngày)
   const fpAllowed = FP_TF[res] !== undefined;
@@ -955,22 +957,24 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           </button>
         ))}
         <button className={ov.signals ? 'on' : ''} onClick={() => setOv({ ...ov, signals: !ov.signals })}>▲ Tín hiệu MA20</button>
+        {admin && <>
         <button className={smcS.enabled ? 'on' : ''} onClick={() => setSmcS({ ...smcS, enabled: !smcS.enabled })}>◆ SMC</button>
         <button className="gear" onClick={() => setSmcOpen((v) => !v)} title="Cài đặt SMC">⚙</button>
         <button className={ewS.enabled ? 'on' : ''} onClick={() => setEwS({ ...ewS, enabled: !ewS.enabled })} title="Elliott Wave Analyzer Pro: nhận dạng sóng Elliott, vùng mua/bán, mục tiêu">🌊 Sóng thần</button>
         <button className="gear" onClick={() => setEwOpen((v) => !v)} title="Cài đặt Sóng thần">⚙</button>
+        </>}
         {st?.ex === 'PS' && <>
           <button className={tmS.enabled ? 'on' : ''} title={res === '5' ? 'Theo xu hướng MA: vào lệnh khi giá 5 phút cắt MA20 CÙNG CHIỀU xu hướng khung lớn (4 giờ/Ngày), thoát khi cắt MA10; khung lớn không rõ xu hướng => CHỜ. Kèm kiểm định tỷ lệ thắng' : 'Chỉ báo dành cho khung 5 phút — bấm để chuyển sang 5 phút'}
             onClick={() => { const on = !tmS.enabled; setTmS({ ...tmS, enabled: on }); if (on) { if (res !== '5') setRes('5'); setOv((o: any) => ({ ...o, ma10: true, ma20: true })); } }}>🧭 Theo xu hướng MA</button>
           <button className="gear" onClick={() => setTmOpen((v) => !v)} title="Cài đặt Theo xu hướng MA">⚙</button>
         </>}
-        <button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
+        {admin && <><button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
           onClick={() => setFpS({ ...fpS, enabled: !fpS.enabled })}>👣 Footprint</button>
-        <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button>
+        <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button></>}
         <button className={ema.enabled ? 'on' : ''} onClick={() => setEma({ ...ema, enabled: !ema.enabled })}><i style={{ background: '#00BCD4' }} />EMA {bt.fast}/{bt.slow} BUY/SELL</button>
         {ema.enabled && !compact && <button className={ema.showBt ? 'on' : ''} onClick={() => setEma({ ...ema, showBt: !ema.showBt })}>📈 Backtest</button>}
       </div>}
-      {fpOpen && (
+      {admin && fpOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
             <label>Hiển thị <select value={fpS.mode} onChange={(e) => setFpS({ ...fpS, mode: e.target.value as FpSettings['mode'], enabled: true })}>
@@ -1014,7 +1018,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           <div className="muted note">Mặc định là cấu hình ổn định nhất khi kiểm định 1 năm VN30F1M (dò tham số trên 7 tháng đầu, kiểm tra trên 5 tháng sau). Nhãn CHỜ = có cắt MA20 nhưng ngược/không rõ xu hướng khung lớn nên bỏ qua. Không phải khuyến nghị đầu tư.</div>
         </div>
       )}
-      {ewOpen && (
+      {admin && ewOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
             <label title="Gốc (mặc định): giống hệt Ahmad PRO trên TradingView. Cải tiến: xác nhận đáy sớm, vùng mua/dừng lỗ/mục tiêu neo vào đáy sóng, không mua đuổi">Thuật toán <select value={ewS.mode || 'original'} onChange={(e) => setEwS({ ...ewS, mode: e.target.value as EwOptions['mode'], enabled: true })}>
@@ -1039,7 +1043,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           <div className="muted note">Sóng thần — dựa trên "Elliott Wave Analyzer Pro", port từ Pine Script, giấy phép Mozilla Public License 2.0. Sóng chỉ được xác nhận sau {ewS.pivotLen} nến (pivot) nên mẫu sóng có thể thay đổi khi có nến mới. Không phải khuyến nghị đầu tư.</div>
         </div>
       )}
-      {smcOpen && (
+      {admin && smcOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
             <label>Chế độ <select value={smcS.mode} onChange={(e) => setSmcS({ ...smcS, mode: e.target.value as SmcSettings['mode'] })}><option value="Historical">Historical</option><option value="Present">Present</option></select></label>

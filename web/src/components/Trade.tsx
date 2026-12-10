@@ -17,7 +17,7 @@ interface PsPos { sym: string; code: string; side: 'LONG' | 'SHORT'; qty: number
 interface Ledger { id: string; at: number; kind: string; amount: number; balance: number; note: string }
 interface Account {
   capital: number; cash: number; buyingPower: number; holdCash: number; stockValue: number; psUnreal: number; psMargin: number; nav: number;
-  pnl: number; pnlPct: number; todayPnl: number; realized: number; fees: number; session: string; canMatch: boolean; resets: number; createdAt: number;
+  pnl: number; pnlPct: number; todayPnl: number; realized: number; fees: number; sessions: Record<string, string>; resets: number; createdAt: number;
   rules: { feeBuy: number; feeSell: number; taxSell: number; psMult: number; psIM: number; psFee: number; psTax: number };
   stocks: Pos[]; ps: PsPos[]; orders: Order[]; orderHistory: Order[]; trades: Trade[]; ledger: Ledger[]; navHistory: { day: string; nav: number }[];
   resetReq: { capital: number; note: string; at: number; status: string; by?: string; doneAt?: number } | null; orderTypes: Record<string, string[]>;
@@ -49,9 +49,10 @@ const TYPE_HINT: Record<string, string> = {
 };
 const COND = ['STOP', 'TPSL', 'TRAIL'];
 const KIND: Record<string, string> = { DEPOSIT: 'Nạp vốn', BUY: 'Mua CK', SELL: 'Bán CK', FEE: 'Phí', TAX: 'Thuế', PS_PNL: 'Lãi/lỗ PS' };
-const SESSION: Record<string, string> = { ATO: 'Phiên ATO', CONTINUOUS: 'Khớp lệnh liên tục', ATC: 'Phiên ATC', BREAK: 'Nghỉ trưa', PUT_THROUGH: 'Thoả thuận', PRE_OPEN: 'Chuẩn bị mở cửa', CLOSED: 'Đóng cửa' };
+const SESSION: Record<string, string> = { ATO: 'ATO', CONT: 'Liên tục', ATC: 'ATC', BREAK: 'Nghỉ trưa', PRE_OPEN: 'Chưa mở cửa', CLOSED: 'Đóng cửa' };
+const SESS_HELP = 'Giờ giao dịch (thứ 2–6):\nHOSE: ATO 9:00–9:15 · liên tục 9:15–11:30, 13:00–14:30 · ATC 14:30–14:45\nHNX: liên tục 9:00–11:30, 13:00–14:30 · ATC 14:30–14:45\nUPCOM: liên tục 9:00–11:30, 13:00–15:00\nPhái sinh: ATO 8:45–9:00 · liên tục 9:00–11:30, 13:00–14:30 · ATC 14:30–14:45\n\n• Lệnh thị trường (MP/MTL/MOK/MAK) chỉ đặt trong phiên liên tục.\n• Trong phiên ATO/ATC lệnh không khớp liên tục mà khớp tại giá mở/đóng cửa; không được huỷ lệnh.\n• Ngoài giờ: lệnh LO/ATO/ATC được ghi nhận cho phiên kế tiếp.';
 
-/** Màn hình GIAO DỊCH GIẢ LẬP: đặt lệnh cơ sở & phái sinh trên tài khoản ảo (mặc định 1 tỷ), theo dõi danh mục, lãi/lỗ, biến động số dư */
+/** Màn hình GIAO DỊCH: đặt lệnh cơ sở & phái sinh trên tài khoản ảo (mặc định 1 tỷ), theo dõi danh mục, lãi/lỗ, biến động số dư */
 export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s: string[]) => void; onOpenChart: (s: string) => void; isAdmin?: boolean }) {
   const [acc, setAcc] = useState<Account | null>(null);
   const [err, setErr] = useState('');
@@ -79,14 +80,14 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
   const pick = (s: string, m: 'stock' | 'ps', fill?: Parameters<NonNullable<typeof ticket.current>['fill']>[0]) => {
     setMarket(m); setSym(s); if (fill) { setTkHide(false); setTimeout(() => ticket.current?.fill(fill), 0); }
   };
-  if (!acc) return <div className="trade"><div className="muted" style={{ padding: 20 }}>{err || 'Đang tải tài khoản giả lập…'}</div></div>;
+  if (!acc) return <div className="trade"><div className="muted" style={{ padding: 20 }}>{err || 'Đang tải tài khoản…'}</div></div>;
   const pending = acc.orders.filter((o) => o.status === 'PENDING' || o.status === 'WAITING').length;
 
   return (
     <div className="trade">
       <Summary acc={acc} isAdmin={isAdmin} onReset={async (cap) => {
         try {
-          if (isAdmin) { if (confirm(`Làm lại từ đầu với vốn ${vnd(cap)}đ? Toàn bộ danh mục, lệnh và lịch sử giả lập hiện tại sẽ bị xoá.`)) setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap } })); return; }
+          if (isAdmin) { if (confirm(`Làm lại từ đầu với vốn ${vnd(cap)}đ? Toàn bộ danh mục, lệnh và lịch sử hiện tại sẽ bị xoá.`)) setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap } })); return; }
           const note = prompt(`Gửi yêu cầu cấp lại vốn ${vnd(cap)}đ cho quản trị viên.\nKhi được duyệt, danh mục, lệnh và lịch sử hiện tại sẽ bị xoá.\n\nLý do (không bắt buộc):`, '');
           if (note === null) return;
           setAcc(await api('/paper/reset', { method: 'POST', body: { capital: cap, note } }));
@@ -181,8 +182,9 @@ function Summary({ acc, onReset, onCancelReset, isAdmin }: { acc: Account; onRes
           <span>Hôm nay <b className={pc(acc.todayPnl)}>{sgn(acc.todayPnl)}{vnd(acc.todayPnl)}</b></span>
           <span>Sức mua <b className="c-up">{vnd(Math.max(0, acc.buyingPower))}</b></span>
         </div>}
-        <span className={`ts-session ${acc.canMatch ? 'on' : ''}`} title={acc.canMatch ? 'Lệnh được khớp theo giá thị trường realtime' : 'Ngoài giờ: lệnh LO được nhận và chờ đến phiên giao dịch; lệnh MP chỉ đặt trong giờ'}>
-          ● {SESSION[acc.session] || acc.session}{acc.canMatch ? ' — đang khớp lệnh' : ' — lệnh LO chờ phiên'}</span>
+        <span className="ts-sessions" title={SESS_HELP}>
+          {Object.entries(acc.sessions || {}).map(([ex, s]) => <span key={ex} className={`ts-session ${s === 'CONT' ? 'on' : s === 'ATO' || s === 'ATC' ? 'auct' : ''}`}>● {ex === 'PS' ? 'PS' : ex} {SESSION[s] || s}</span>)}
+        </span>
         {!mini && <div className="ts-reset">
           <select value={cap} onChange={(e) => setCap(+e.target.value)}>{[100e6, 500e6, 1e9, 2e9, 5e9, 10e9].map((v) => <option key={v} value={v}>{v >= 1e9 ? `${v / 1e9} tỷ` : `${v / 1e6} triệu`}</option>)}</select>
           {acc.resetReq?.status === 'PENDING' && !isAdmin
@@ -248,7 +250,7 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
     const how = type === 'LO' ? `LO giá ${price}` : type === 'STOP' ? `lệnh dừng: kích hoạt khi giá ${side === 'B' ? '≥' : '≤'} ${cf.trigger} → ${cf.subType === 'MP' ? 'lệnh thị trường' : `LO giá ${price}`}`
       : type === 'TPSL' ? `chốt lời ${cf.tp || '—'} / cắt lỗ ${cf.sl || '—'}` : type === 'TRAIL' ? `trailing stop ${cf.trail}${cf.trailPct ? '%' : ' điểm'}` : `${type} (${TYPE_HINT[type]?.split(':')[0]})`;
     const txt = `${side === 'B' ? (ps ? 'MUA (LONG)' : 'MUA') : ps ? 'BÁN (SHORT)' : 'BÁN'} ${n.toLocaleString('vi-VN')} ${ps ? 'HĐ ' : ''}${sym} — ${how}${cf.gtd ? `\nHiệu lực đến ${cf.gtd.split('-').reverse().join('/')}` : ''}\nGiá trị ≈ ${vnd(value)}đ, phí + thuế ≈ ${vnd(cost)}đ`;
-    if (!confirm(`Xác nhận đặt lệnh giả lập:\n${txt}`)) return;
+    if (!confirm(`Xác nhận đặt lệnh:\n${txt}`)) return;
     setBusy(true);
     try {
       const body: Record<string, unknown> = { market, sym, side, type, price: Number(price), qty: n, validUntil: cf.gtd || undefined };
@@ -259,7 +261,7 @@ function OrderTicket({ ref_, acc, market, setMarket, sym, setSym, onDone, onOpen
       onDone(res.account);
       const o = res.order;
       setMsg({ ok: o.status === 'FILLED' ? `✅ Đã khớp ${n.toLocaleString('vi-VN')} ${sym} giá ${o.avgFill}` : o.status === 'WAITING' ? '🎯 Lệnh điều kiện đã lưu — chờ giá chạm điều kiện để kích hoạt'
-        : o.status === 'CANCELLED' ? `⚠ ${o.note}` : `🕓 Lệnh đã vào sổ, chờ khớp${o.note ? ` · ${o.note}` : ''} (${type === 'ATO' ? 'khớp giá mở cửa' : type === 'ATC' ? 'khớp giá đóng cửa' : acc.canMatch ? 'giá chưa chạm' : 'ngoài giờ giao dịch'})` });
+        : o.status === 'CANCELLED' ? `⚠ ${o.note}` : `🕓 Lệnh đã vào sổ, chờ khớp${o.note ? ` · ${o.note}` : ''} (${type === 'ATO' ? 'khớp giá mở cửa' : type === 'ATC' ? 'khớp giá đóng cửa' : acc.sessions?.[market === 'ps' ? 'PS' : ex] === 'CONT' ? 'giá chưa chạm' : 'chờ phiên khớp lệnh'})` });
       setQty('');
     } catch (e: any) { setMsg({ err: e.message }); }
     setBusy(false);

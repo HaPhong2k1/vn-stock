@@ -5,7 +5,7 @@ import { feed } from './feed';
 /**
  * Thông báo của tài khoản (badge số trên chuông ở menu):
  *  - từ server: kết quả yêu cầu cấp lại vốn; quản trị viên: yêu cầu chờ duyệt, đăng ký mới
- *  - realtime trên trình duyệt: cảnh báo giá kích hoạt, lệnh giả lập khớp
+ *  - realtime trên trình duyệt: cảnh báo giá kích hoạt, lệnh khớp
  * Trạng thái "đã đọc" lưu theo tài khoản trên trình duyệt này.
  */
 export interface Notice { id: string; at: number; kind: 'ok' | 'bad' | 'info' | 'alert'; title: string; body?: string; view?: string }
@@ -39,7 +39,7 @@ export function startNotices(username: string) {
   const t = setInterval(refresh, 60_000);
   const off1 = feed.onNotice(refresh);
   const off2 = feed.onAlert((ev: any) => {
-    local = [{ id: 'a:' + ev.id, at: ev.at || Date.now(), kind: 'alert' as const, title: ev.msg, view: ev.msg?.includes('giả lập') ? 'trade' : 'alerts' }, ...local.filter((n) => n.id !== 'a:' + ev.id)].slice(0, 40);
+    local = [{ id: 'a:' + ev.id, at: ev.at || Date.now(), kind: 'alert' as const, title: ev.msg, view: ev.msg?.startsWith('✅ Khớp lệnh') ? 'trade' : 'alerts' }, ...local.filter((n) => n.id !== 'a:' + ev.id)].slice(0, 40);
     ls.set('notLocal', local); emit();
   });
   stop = () => { clearInterval(t); off1(); off2(); };

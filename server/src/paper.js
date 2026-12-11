@@ -78,6 +78,8 @@ export class PaperTrading {
   constructor(store, storage, log = console, { exSess = (ex) => exSession(ex), auctionPx = auctionPxFromBars, minute = () => vnMinute() } = {}) {
     this.store = store; this.storage = storage; this.log = log; this.exSess = exSess; this.auctionPx = auctionPx; this.minute = minute;
     this.apx = new Map(); // `${ngày}|${mã}|ATO/ATC` -> { px, at, pending }
+    this.feedPx = new Map(); // `${ngày}|${mã}|ATO/ATC` -> giá khớp phiên suy ra từ bảng giá realtime (dự phòng)
+    this.marks = new Map();  // `${ngày}|${mã}` -> { ato:{open,vol}, atc:{vol} } trạng thái bảng giá trong phiên ATO/ATC
     this.accounts = new Map();   // username -> account
     this.bySym = new Map();      // sym -> Set(username) có lệnh chờ
     this.dirty = new Set();
@@ -336,13 +338,34 @@ export class PaperTrading {
    *    lệnh ATC không khớp bị huỷ. UPCOM không có ATC.
    *  - Trong phiên ATO/ATC không khớp liên tục.
    */
+  /**
+   * Dự phòng khi chưa lấy được nến 1 phút: theo dõi bảng giá realtime.
+   *  ATC: trong phiên ATC ghi lại tổng KL; sau 14:45 tổng KL tăng => đã khớp ATC, giá khớp cuối = giá ATC.
+   *  ATO: trong phiên ATO ghi lại giá mở cửa (có thể là giá cũ của hôm trước) + tổng KL; sau ATO, nếu giá mở cửa
+   *       đổi khác và KL tăng => giá mở cửa mới là giá khớp ATO.
+   */
+  observe(st, sess, today) {
+    const k = `${today}|${st.s}`, m = this.marks.get(k) || {};
+    const vol = num(st.totVol), open = num(st.open), last = num(st.last);
+    if (sess === 'PRE_OPEN' || sess === 'ATO') m.ato = { open, vol };
+    else if (m.ato && !this.feedPx.has(`${k}|ATO`) && open && open !== m.ato.open && vol > m.ato.vol) this.feedPx.set(`${k}|ATO`, open);
+    if (sess === 'ATC') m.atc = { vol };
+    else if (sess === 'CLOSED' && m.atc && !this.feedPx.has(`${k}|ATC`) && last && vol > m.atc.vol) this.feedPx.set(`${k}|ATC`, last);
+    this.marks.set(k, m);
+    if (this.marks.size > 3000) this.marks.delete(this.marks.keys().next().value);
+    if (this.feedPx.size > 3000) this.feedPx.delete(this.feedPx.keys().next().value);
+  }
+
   /** Giá khớp ATO/ATC hôm nay: { px } | { wait: true } (chưa có dữ liệu) | { none: true } (phiên không có khớp) */
   auctPrice(sym, ex, kind) {
     const today = vnDate(), key = `${today}|${sym}|${kind}`;
     const c = this.apx.get(key);
     if (c?.px) return { px: c.px };
+    const fp = this.feedPx.get(key);
+    if (fp) return { px: fp };
     const end = kind === 'ATO' ? atoEnd(ex) : atcEnd(ex);
-    const late = end == null || this.minute() >= end + 5; // quá 5 phút sau khi hết phiên vẫn không có nến => không khớp
+    // nến 1 phút có thể có trễ vài phút: chỉ coi là "không khớp" khi đã quá 30 phút sau khi hết phiên mà không nguồn nào có giá
+    const late = end == null || this.minute() >= end + 30;
     if (c && (c.pending || Date.now() - c.at < 20_000)) return c.pending || !late ? { wait: true } : { none: true };
     let r;
     try { r = this.auctionPx(sym, ex, kind); } catch { r = null; }
@@ -378,8 +401,7 @@ export class PaperTrading {
       if (o.type === 'ATO') { o.status = 'CANCELLED'; o.note = r.px ? 'Lệnh ATO không khớp → tự huỷ sau phiên mở cửa' : 'Phiên ATO không có khớp lệnh → lệnh ATO tự huỷ'; }
       this.touch(a);
     }
-    const weekday = ![0, 6].includes(new Date(Date.now() + 7 * 3600e3).getUTCDay());
-    if (sess === 'CLOSED' && weekday && HAS_ATC(ex) && o.atcDay !== today && (o.type === 'ATC' || o.type === 'LO')) {
+    if (sess === 'CLOSED' && HAS_ATC(ex) && o.atcDay !== today && (o.type === 'ATC' || o.type === 'LO')) {
       const r = this.auctPrice(o.sym, ex, 'ATC');
       if (r.wait) return;
       o.atcDay = today;
@@ -415,6 +437,7 @@ export class PaperTrading {
     const st = this.store.stocks.get(sym), users = this.bySym.get(sym);
     if (!st || !users) return;
     const sess = this.exSess(st.ex), today = vnDate();
+    this.observe(st, sess, today);
     for (const u of [...users]) {
       const a = this.accounts.get(u);
       if (a) for (const o of a.orders) if (o.sym === sym && o.status === 'PENDING') this.auction(a, o, st, sess); // khớp định kỳ trước

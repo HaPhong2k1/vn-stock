@@ -19,10 +19,10 @@ import type { User } from './lib/api';
 import { startNotices, useNotices } from './lib/notices';
 
 // Menu dọc bên trái
-const NAV: { k: string; icon: string; label: string; admin?: boolean }[] = [
+const NAV: { k: string; icon: string; label: string; admin?: boolean; pro?: boolean }[] = [
   { k: 'board', icon: '📊', label: 'Bảng giá' },
   { k: 'market', icon: '🌐', label: 'Thông tin thị trường' },
-  { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu', admin: true },
+  { k: 'screener', icon: '🔎', label: 'Bộ lọc & Tín hiệu', pro: true },
   { k: 'trade', icon: '💹', label: 'Giao dịch' },
   { k: 'alerts', icon: '🔔', label: 'Cảnh báo' },
   { k: 'admin', icon: '👥', label: 'Quản trị', admin: true },
@@ -46,7 +46,8 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
   useEffect(() => { if (tab === 'WATCH' && wl.lists[0]) setTab('WL:' + wl.lists[0].id); else if (tab.startsWith('WL:') && !curWl && wl.lists[0]) setTab('WL:' + wl.lists[0].id); }, [tab, wl.lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
-  const [view, setViewRaw] = useState<string>(() => { let v = 'board'; try { v = localStorage.getItem('view') || 'board'; } catch { /* */ } return v === 'screener' && user.role !== 'admin' ? 'board' : v; });
+  const pro = user.role === 'admin' || user.role === 'member'; // quản trị viên + thành viên
+  const [view, setViewRaw] = useState<string>(() => { let v = 'board'; try { v = localStorage.getItem('view') || 'board'; } catch { /* */ } return v === 'screener' && !pro ? 'board' : v; });
   const setView = (v: string) => { setViewRaw(v); try { localStorage.setItem('view', v); } catch { /* */ } };
   const [navMini, setNavMini] = useState(() => { try { return localStorage.getItem('navMini') === '1'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('navMini', navMini ? '1' : '0'); } catch { /* */ } }, [navMini]);
@@ -95,7 +96,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       </header>
       <div className="layout">
         <aside className={`sidebar${navMini ? ' mini' : ''}`}>
-          {NAV.filter((n) => !n.admin || user.role === 'admin').map((n) => (
+          {NAV.filter((n) => (!n.admin || user.role === 'admin') && (!n.pro || pro)).map((n) => (
             <button key={n.k} className={view === n.k ? 'on' : ''} onClick={() => setView(n.k)} title={n.k === 'alerts' && notices.unread ? `${n.label} · ${notices.unread} thông báo mới` : n.label}>
               <i>{n.icon}{n.k === 'alerts' && notices.unread > 0 && <b className="nb-badge">{notices.unread > 99 ? '99+' : notices.unread}</b>}</i><span>{n.label}</span></button>
           ))}
@@ -119,7 +120,7 @@ export default function App({ user, onLogout, onUser }: { user: User; onLogout: 
       </nav>}
       <main className={pick ? `with-detail${wide ? ' wide' : ''}` : ''}>
         {view === 'board' && <PriceBoard syms={syms} watch={watchSet} onPick={openFull} onToggleWatch={toggleWatch} />}
-        {view === 'screener' && user.role === 'admin' && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
+        {view === 'screener' && pro && <Screener watch={watchSet} onPick={openFull} onQuickAlert={(s) => { setAlertSym(s); setView('alerts'); }} />}
         {view === 'market' && <MarketInfo onPick={openFull} />}
         {view === 'trade' && <TradeView onSubs={setExtraSubs} onOpenChart={openFull} isAdmin={user.role === 'admin'} />}
         {view === 'admin' && user.role === 'admin' && <Admin me={user} />}

@@ -224,7 +224,7 @@ const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.
 let scrCache = { at: 0, json: '', gz: null };
 app.get('/api/screener', (req, res) => {
   try {
-    adminOnly(req); // Bộ lọc & Tín hiệu: chỉ quản trị viên
+    proOnly(req); // Bộ lọc & Tín hiệu: quản trị viên + thành viên
     if (Date.now() - scrCache.at > 2000) {
       const json = JSON.stringify({ asOf: daily.asOf, loading: daily.loading, progress: daily.progress, rows: analytics.rows() });
       scrCache = { at: Date.now(), json, gz: zlib.gzipSync(json, { level: 6 }) };

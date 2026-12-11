@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { exSession } from './market-hours.js';
+import { exSession, atoEnd, atcEnd, vnMinute } from './market-hours.js';
+import { getHistory } from './history.js';
 import { vnDate } from './daily.js';
 
 /**
@@ -43,6 +44,20 @@ export function addTradingDays(day, n) {
 }
 const HAS_ATO = (ex) => ex === 'HOSE' || ex === 'PS';
 const HAS_ATC = (ex) => ex === 'HOSE' || ex === 'HNX' || ex === 'PS';
+/**
+ * Giá khớp phiên ATO / ATC thật của ngày hôm nay, lấy từ nến 1 phút của sàn:
+ *  ATO = giá mở của nến lúc kết thúc ATO (phái sinh 9:00, HOSE 9:15); ATC = giá đóng của nến 14:45.
+ * KHÔNG dùng trường "giá mở cửa" của bảng giá vì trước/đầu phiên nó còn là giá của phiên hôm trước.
+ * Trả về null nếu chưa có / không có khớp lệnh trong phiên đó.
+ */
+async function auctionPxFromBars(sym, ex, kind) {
+  const m = kind === 'ATO' ? atoEnd(ex) : atcEnd(ex);
+  if (m == null) return null;
+  const to = Math.floor(Date.now() / 1000), today = vnDate();
+  const bars = await getHistory({ symbol: sym, resolution: '1', from: to - 16 * 3600, to });
+  const b = bars.find((x) => vnDate(x.time * 1000) === today && vnMinute(new Date(x.time * 1000)) === m && x.volume > 0);
+  return b ? num(kind === 'ATO' ? b.open : b.close) || null : null;
+}
 const EX_VN = (ex) => (ex === 'PS' ? 'phái sinh' : ex);
 const SESS_VN = { PRE_OPEN: 'trước giờ mở cửa', ATO: 'phiên ATO', CONT: 'khớp lệnh liên tục', BREAK: 'nghỉ trưa', ATC: 'phiên ATC', CLOSED: 'ngoài giờ giao dịch' };
 
@@ -60,8 +75,9 @@ const TYPE_VN = { LO: 'Lệnh giới hạn', ATO: 'Lệnh mở cửa', ATC: 'L�
 
 export class PaperTrading {
   /** exSess(ex) -> PRE_OPEN | ATO | CONT | BREAK | ATC | CLOSED (phiên hiện tại của từng sàn; test có thể thay thế) */
-  constructor(store, storage, log = console, { exSess = (ex) => exSession(ex) } = {}) {
-    this.store = store; this.storage = storage; this.log = log; this.exSess = exSess;
+  constructor(store, storage, log = console, { exSess = (ex) => exSession(ex), auctionPx = auctionPxFromBars, minute = () => vnMinute() } = {}) {
+    this.store = store; this.storage = storage; this.log = log; this.exSess = exSess; this.auctionPx = auctionPx; this.minute = minute;
+    this.apx = new Map(); // `${ngày}|${mã}|ATO/ATC` -> { px, at, pending }
     this.accounts = new Map();   // username -> account
     this.bySym = new Map();      // sym -> Set(username) có lệnh chờ
     this.dirty = new Set();
@@ -320,23 +336,55 @@ export class PaperTrading {
    *    lệnh ATC không khớp bị huỷ. UPCOM không có ATC.
    *  - Trong phiên ATO/ATC không khớp liên tục.
    */
+  /** Giá khớp ATO/ATC hôm nay: { px } | { wait: true } (chưa có dữ liệu) | { none: true } (phiên không có khớp) */
+  auctPrice(sym, ex, kind) {
+    const today = vnDate(), key = `${today}|${sym}|${kind}`;
+    const c = this.apx.get(key);
+    if (c?.px) return { px: c.px };
+    const end = kind === 'ATO' ? atoEnd(ex) : atcEnd(ex);
+    const late = end == null || this.minute() >= end + 5; // quá 5 phút sau khi hết phiên vẫn không có nến => không khớp
+    if (c && (c.pending || Date.now() - c.at < 20_000)) return c.pending || !late ? { wait: true } : { none: true };
+    let r;
+    try { r = this.auctionPx(sym, ex, kind); } catch { r = null; }
+    if (r && typeof r.then === 'function') {
+      const e = { at: Date.now(), pending: true }; this.apx.set(key, e);
+      r.then((px) => { e.px = num(px) || null; }).catch(() => {}).finally(() => { e.pending = false; e.at = Date.now(); if (e.px) this.auctionCheck(); });
+      if (this.apx.size > 3000) this.apx.delete(this.apx.keys().next().value);
+      return { wait: true };
+    }
+    const px = num(r) || null;
+    this.apx.set(key, { at: Date.now(), px });
+    return px ? { px } : late ? { none: true } : { wait: true };
+  }
+
+  /**
+   * Khớp lệnh định kỳ:
+   *  - Hết phiên ATO (phái sinh 9:00, HOSE 9:15): lệnh ATO và lệnh LO vào sổ trước đó có giá phù hợp khớp tại giá khớp ATO
+   *    thật của sàn; lệnh ATO không khớp bị huỷ. Trước giờ đó lệnh chỉ nằm chờ.
+   *  - Hết phiên ATC (14:45, HOSE/HNX/phái sinh): lệnh ATC và lệnh LO còn chờ có giá phù hợp khớp tại giá khớp ATC;
+   *    lệnh ATC không khớp bị huỷ. UPCOM không có ATC.
+   *  - Trong phiên ATO/ATC không khớp liên tục.
+   */
   auction(a, o, st, sess) {
     const today = vnDate();
     if (o.status !== 'PENDING' || o.day > today) return;
-    const ex = st.ex, open = num(st.open), close = num(st.last);
+    const ex = st.ex;
     const cross = (px) => o.type === 'ATO' || o.type === 'ATC' || (o.side === 'B' ? o.price >= px - 1e-9 : o.price <= px + 1e-9);
     if (o.auct === 'ATO' && o.day === today && !['PRE_OPEN', 'ATO'].includes(sess)) {
-      if (open && (o.type === 'ATO' || o.type === 'LO') && cross(open)) { this.fill(a, o, open, st); o.note = 'Khớp phiên ATO (giá mở cửa)'; return; }
-      if (!open && sess !== 'CLOSED') return; // chưa có giá mở cửa: chờ dữ liệu
+      const r = this.auctPrice(o.sym, ex, 'ATO');
+      if (r.wait) return; // chưa có giá khớp ATO: chờ (lệnh LO cũng chưa khớp liên tục)
       delete o.auct;
-      if (o.type === 'ATO') { o.status = 'CANCELLED'; o.note = 'Lệnh ATO không khớp → tự huỷ sau phiên mở cửa'; }
+      if (r.px && cross(r.px)) { this.fill(a, o, r.px, st); o.note = `Khớp phiên ATO giá ${r.px}`; return; }
+      if (o.type === 'ATO') { o.status = 'CANCELLED'; o.note = r.px ? 'Lệnh ATO không khớp → tự huỷ sau phiên mở cửa' : 'Phiên ATO không có khớp lệnh → lệnh ATO tự huỷ'; }
       this.touch(a);
     }
-    if (sess === 'CLOSED' && HAS_ATC(ex) && o.atcDay !== today && (o.type === 'ATC' || o.type === 'LO')) {
-      if (!close) return;
+    const weekday = ![0, 6].includes(new Date(Date.now() + 7 * 3600e3).getUTCDay());
+    if (sess === 'CLOSED' && weekday && HAS_ATC(ex) && o.atcDay !== today && (o.type === 'ATC' || o.type === 'LO')) {
+      const r = this.auctPrice(o.sym, ex, 'ATC');
+      if (r.wait) return;
       o.atcDay = today;
-      if (cross(close)) { this.fill(a, o, close, st); o.note = 'Khớp phiên ATC (giá đóng cửa)'; return; }
-      if (o.type === 'ATC') { o.status = 'CANCELLED'; o.note = 'Lệnh ATC không khớp → tự huỷ cuối phiên'; }
+      if (r.px && cross(r.px)) { this.fill(a, o, r.px, st); o.note = `Khớp phiên ATC giá ${r.px}`; return; }
+      if (o.type === 'ATC') { o.status = 'CANCELLED'; o.note = r.px ? 'Lệnh ATC không khớp → tự huỷ cuối phiên' : 'Phiên ATC không có khớp lệnh → lệnh ATC tự huỷ'; }
       this.touch(a);
     }
   }

@@ -10,6 +10,7 @@ const mkStore = () => {
 };
 const storage = { paperLoadAll: async () => [], paperSave: async () => {} };
 const quiet = { info() {}, warn() {} };
+const auctionPxOf = (st) => (sym, ex, kind) => (kind === 'ATO' ? st.stocks.get(sym)?.open : st.stocks.get(sym)?.last) || null;
 
 test('bước giá, ngày T+2', () => {
   assert.equal(tickOf('HOSE', 9.5), 0.01); assert.equal(tickOf('HOSE', 25), 0.05); assert.equal(tickOf('HOSE', 60), 0.1); assert.equal(tickOf('HNX', 25), 0.1);
@@ -60,7 +61,7 @@ test('phái sinh: Long rồi Short đóng vị thế, lãi lỗ theo điểm × 
 
 test('loại lệnh theo sàn: HOSE có MP/ATO/ATC, HNX có MOK/MAK/MTL, UPCOM chỉ LO; ATO/ATC khớp theo phiên', async () => {
   const st = mkStore(); let sess = 'PRE_OPEN';
-  const pt = new PaperTrading(st, storage, quiet, { exSess: () => sess });
+  const pt = new PaperTrading(st, storage, quiet, { exSess: () => sess, auctionPx: auctionPxOf(st) });
   await pt.init();
   st.set('FPT', { ex: 'HOSE', ref: 100, ceil: 107, floor: 93, last: 100, open: 0, a: [[100.1, 500]], b: [[100, 500]] });
   st.set('SHS', { ex: 'HNX', ref: 20, ceil: 22, floor: 18, last: 20, a: [], b: [[19.9, 500]] });
@@ -116,7 +117,7 @@ test('lệnh điều kiện: dừng mua, chốt lời/cắt lỗ, trailing stop;
 
 test('phiên theo từng sàn: phái sinh trong ATC không khớp liên tục, không đặt lệnh thị trường, khớp giá đóng cửa sau 14:45', async () => {
   const st = mkStore(); const ses = { PS: 'ATC', HOSE: 'ATC', HNX: 'ATC', UPCOM: 'CONT' };
-  const pt = new PaperTrading(st, storage, quiet, { exSess: (ex) => ses[ex] });
+  const pt = new PaperTrading(st, storage, quiet, { exSess: (ex) => ses[ex], auctionPx: auctionPxOf(st) });
   await pt.init();
   st.set('VN30F1M', { ex: 'PS', ref: 1300, ceil: 1391, floor: 1209, last: 1300, a: [[1300.5, 50]], b: [[1300, 50]] });
   st.set('ABC', { ex: 'UPCOM', ref: 10, ceil: 11.5, floor: 8.5, last: 10, a: [[10.1, 500]], b: [[10, 500]] });
@@ -137,4 +138,21 @@ test('phiên theo từng sàn: phái sinh trong ATC không khớp liên tục, k
   assert.notEqual(nxt.day, atc.day); assert.equal(nxt.status, 'PENDING');
   pt.auctionCheck(); assert.equal(nxt.status, 'PENDING');
   // hết ATO: lệnh ATO không khớp được (không có giá mở cửa) sẽ bị huỷ khi đóng cửa
+});
+
+test('ATO: không khớp trước khi hết phiên ATO; khớp đúng giá ATO của sàn, không dùng giá mở cửa cũ của bảng giá', async () => {
+  const st = mkStore(); let sess = 'ATO'; let atoPx = null;
+  const pt = new PaperTrading(st, storage, quiet, { exSess: () => sess, auctionPx: () => atoPx, minute: () => 541 });
+  await pt.init();
+  // bảng giá đầu ngày còn "giá mở cửa" của phiên hôm qua (1765.5)
+  st.set('VN30F1M', { ex: 'PS', ref: 1770, ceil: 1893.9, floor: 1646.1, last: 1770, open: 1765.5, a: [[1770.5, 5]], b: [[1770, 5]] });
+  const o = pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'B', type: 'ATO', qty: 5 });
+  const lo = pt.place('u', { market: 'ps', sym: 'VN30F1M', side: 'S', type: 'LO', price: 1740, qty: 1 });
+  pt.auctionCheck(); st.set('VN30F1M', { last: 1768 });
+  assert.equal(o.status, 'PENDING'); assert.equal(lo.status, 'PENDING'); // 8:54 — đang phiên ATO: chưa khớp
+  sess = 'CONT'; pt.auctionCheck(); st.set('VN30F1M', { last: 1749 });
+  assert.equal(o.status, 'PENDING'); // 9:00 nhưng chưa có giá khớp ATO thật => chờ, không khớp theo giá cũ
+  atoPx = 1746.4; pt.apx.clear(); pt.auctionCheck();
+  assert.equal(o.status, 'FILLED'); assert.equal(o.avgFill, 1746.4);
+  assert.equal(lo.status, 'FILLED'); assert.equal(lo.avgFill, 1746.4); // LO bán 1740 ≤ giá ATO => khớp tại giá ATO
 });

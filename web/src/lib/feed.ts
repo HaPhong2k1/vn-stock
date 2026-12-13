@@ -44,7 +44,7 @@ class Feed {
     this.conn = 'connecting'; this.emitGlobal();
     ws.onopen = () => {
       this.retry = 0; this.conn = 'open';
-      if (this.subs.length) ws.send(JSON.stringify({ op: 'sub', syms: this.subs }));
+      if (this.subs.length && !this.paused) ws.send(JSON.stringify({ op: 'sub', syms: this.subs }));
       this.emitGlobal();
     };
     ws.onmessage = (ev) => this.onMessage(JSON.parse(ev.data));
@@ -70,7 +70,20 @@ class Feed {
 
   subscribe(syms: string[]) {
     this.subs = [...new Set(syms)];
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ op: 'sub', syms: this.subs }));
+    if (this.ws?.readyState === 1 && !this.paused) this.ws.send(JSON.stringify({ op: 'sub', syms: this.subs }));
+  }
+  /** Tab bị ẩn quá 1 phút: tạm ngừng nhận bảng giá (tiết kiệm băng thông); mở lại tab => nhận lại ngay bản đầy đủ */
+  private paused = false;
+  private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  watchVisibility() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.hideTimer = setTimeout(() => { this.paused = true; if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ op: 'sub', syms: [] })); }, 60_000);
+      } else {
+        if (this.hideTimer) clearTimeout(this.hideTimer);
+        if (this.paused) { this.paused = false; if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ op: 'sub', syms: this.subs })); }
+      }
+    });
   }
 
   private onMessage(m: any) {
@@ -89,6 +102,16 @@ class Feed {
         }
         this.lastUpdate = Date.now();
         if (m.type === 'snap') this.emitGlobal();
+        break;
+      case 'qd': // chỉ các trường thay đổi => gộp vào bản đang có
+        for (const d of m.d as Partial<Stock>[]) {
+          const cur = this.stocks.get(d.s!);
+          if (!cur) continue;
+          if (cur.seq >= (d.seq as number)) continue;
+          this.stocks.set(d.s!, { ...cur, ...d } as Stock);
+          this.symListeners.get(d.s!)?.forEach((l) => l());
+        }
+        this.lastUpdate = Date.now();
         break;
       case 'ix':
         for (const ix of m.d as Index[]) this.indices.set(ix.code, ix);

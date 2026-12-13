@@ -4,7 +4,7 @@ import { api, type User } from '../lib/api';
 type Row = User & { online: boolean; tabs: number; onlineSince: number; ips: string[]; sessions: number };
 interface Stats {
   onlineUsers: number; connections: number; users: number; pending: number; activeToday: number;
-  server: { cpu: number; loopP99: number; loopMax: number; rssMB: number; heapMB: number; uptimeMin: number; reqPerMin: number; analytics: { perMin: number; msPerMin: number; backlog: number } };
+  server: { cpu: number; loopP99: number; loopMax: number; rssMB: number; heapMB: number; uptimeMin: number; reqPerMin: number; bwMB: number; bwHourMB: number | null; analytics: { perMin: number; msPerMin: number; backlog: number } };
   storage: string; feed: boolean; session: string;
 }
 
@@ -25,7 +25,7 @@ export function Admin({ me }: { me: User }) {
   const [nf, setNf] = useState({ username: '', password: '', name: '', role: 'user', phone: '' });
   const [resets, setResets] = useState<{ user: string; name: string; capital: number; note: string; at: number; status: string; curNav: number; capitalNow: number; trades: number; by?: string }[]>([]);
   const load = () => Promise.all([api<Row[]>('/admin/users'), api<Stats>('/admin/stats'), api<typeof resets>('/admin/paper-resets')]).then(([u, s, r]) => { setRows(u); setSt(s); setResets(r); setErr(''); }).catch((e) => setErr(e.message));
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 10_000); return () => clearInterval(t); }, []);
 
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await load(); } catch (e: any) { alert(e.message); } };
   const patch = (u: string, body: object) => act(() => api(`/admin/users/${u}`, { method: 'PATCH', body }));
@@ -49,6 +49,8 @@ export function Admin({ me }: { me: User }) {
             <b className={loadCls(st.server.loopP99, 50, 200)}>{st.server.loopP99} ms</b><span>độ trễ xử lý</span><small>tối đa {st.server.loopMax} ms</small></div>
           <div className="stat" title="Bộ nhớ server (Render miễn phí giới hạn 512 MB)"><b className={loadCls(st.server.rssMB, 380, 460)}>{st.server.rssMB} MB</b><span>RAM</span><small>heap {st.server.heapMB} MB</small></div>
           <div className="stat"><b>{st.server.reqPerMin}</b><span>yêu cầu / phút</span><small>chạy {Math.floor(st.server.uptimeMin / 60)}h{st.server.uptimeMin % 60}p</small></div>
+          <div className="stat" title="Dữ liệu server gửi đi (đã nén) từ lúc khởi động. Render miễn phí giới hạn 5 GB/tháng cho cả workspace — ước tính 1 tháng = tốc độ/giờ × số giờ có người dùng">
+            <b className={loadCls(st.server.bwHourMB ?? 0, 30, 100)}>{st.server.bwHourMB != null ? `${st.server.bwHourMB} MB/h` : '…'}</b><span>băng thông gửi đi</span><small>tổng {st.server.bwMB >= 1000 ? `${(st.server.bwMB / 1000).toFixed(2)} GB` : `${st.server.bwMB} MB`} từ lúc khởi động</small></div>
           <div className="stat" title="Số lần tính chỉ báo bộ lọc mỗi phút và tổng thời gian tính"><b>{st.server.analytics.perMin}</b><span>lượt tính chỉ báo/phút</span><small>{st.server.analytics.msPerMin} ms CPU</small></div>
         </section>
       )}

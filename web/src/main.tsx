@@ -5,4 +5,5 @@ import './styles.css';
 
 // Kết nối realtime chỉ sau khi đăng nhập (xem Root)
 feed.startPing();
+feed.watchVisibility();
 createRoot(document.getElementById('root')!).render(<Root />);

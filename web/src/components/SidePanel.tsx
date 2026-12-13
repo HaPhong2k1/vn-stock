@@ -62,7 +62,7 @@ function Tape({ sym }: { sym: string }) {
       if (j.error) setErr(j.error); else { setData(j); setErr(''); }
     }).catch((e) => !dead && setErr(String(e)));
     load();
-    const t = setInterval(load, 1500);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 3000);
     return () => { dead = true; clearInterval(t); };
   }, [sym]);
   // ngưỡng "lệnh lớn": top 5% KL trong danh sách

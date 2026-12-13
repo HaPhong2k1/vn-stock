@@ -70,7 +70,7 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
   const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: string }>) => void } | null>(null);
 
   const load = () => api<Account>('/paper').then((a) => { setAcc(a); setErr(''); }).catch((e) => setErr(e.message));
-  useEffect(() => { load(); const t = setInterval(load, 3000); const off = feed.onPaper(() => load()); return () => { clearInterval(t); off(); }; }, []);
+  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 5000); const off = feed.onPaper(() => load()); return () => { clearInterval(t); off(); }; }, []);
   useEffect(() => { try { localStorage.setItem('tradeMarket', market); localStorage.setItem('tradeSym', sym); } catch { /* */ } }, [market, sym]);
   // nhận giá realtime cho mã đang đặt + các mã trong danh mục
   const posSyms = useMemo(() => [...(acc?.stocks.map((p) => p.sym) || []), ...(acc?.ps.map((p) => p.sym) || [])].join(','), [acc]);

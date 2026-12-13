@@ -15,7 +15,24 @@ export function createHub(server, store, provider, log = console, { authenticate
   store.on('stock', (st) => dirty.add(st.s));
   store.on('index', (ix) => dirtyIx.add(ix.code));
 
-  const send = (ws, msg) => { if (ws.readyState === 1 && ws.bufferedAmount < 4e6) ws.send(JSON.stringify(msg)); };
+  const send = (ws, msg) => {
+    if (ws.readyState !== 1) return false;
+    if (ws.bufferedAmount >= 4e6) { ws.resync = true; return false; } // mạng chậm: bỏ bớt, lần sau gửi lại đủ
+    ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg)); return true;
+  };
+  // Chỉ gửi các trường thay đổi so với lần gửi trước (bảng giá mỗi mã ~25 trường, mỗi lần thường chỉ đổi vài trường)
+  const lastSent = new Map(); // sym -> { key: json của giá trị }
+  const diffOf = (st) => {
+    const prev = lastSent.get(st.s), cur = {}, d = { s: st.s, seq: st.seq };
+    let n = 0;
+    for (const k in st) {
+      const j = typeof st[k] === 'object' ? JSON.stringify(st[k]) : st[k];
+      cur[k] = j;
+      if (!prev || prev[k] !== j) { if (k !== 's' && k !== 'seq') { d[k] = st[k]; n++; } }
+    }
+    lastSent.set(st.s, cur);
+    return n || !prev ? d : null;
+  };
   const statusMsg = () => ({
     type: 'status', session: sessionOf(), provider: config.provider,
     feed: { connected: provider.status.connected, lastMsgAt: provider.status.lastMsgAt, lastResyncAt: provider.status.lastResyncAt, reconnects: provider.status.reconnects },
@@ -37,8 +54,10 @@ export function createHub(server, store, provider, log = console, { authenticate
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.op === 'sub' && Array.isArray(m.syms)) {
         const syms = m.syms.slice(0, 2000).map((s) => String(s).toUpperCase());
-        ws.subs = new Set(syms);
-        send(ws, { type: 'snap', d: syms.map((s) => store.stocks.get(s)).filter(Boolean), ts: Date.now() });
+        const before = ws.subs; ws.subs = new Set(syms);
+        // chỉ gửi bản đầy đủ của các mã MỚI theo dõi (mã đã có thì trình duyệt đang giữ bản mới nhất)
+        const add = syms.filter((s) => !before.has(s));
+        if (add.length) send(ws, { type: 'snap', d: add.map((s) => store.stocks.get(s)).filter(Boolean), ts: Date.now() });
       } else if (m.op === 'ping') {
         send(ws, { type: 'pong', t: m.t, now: Date.now() });
       }
@@ -47,18 +66,23 @@ export function createHub(server, store, provider, log = console, { authenticate
 
   setInterval(() => {
     if (!dirty.size && !dirtyIx.size) return;
-    const rows = [...dirty].map((s) => store.stocks.get(s));
+    const rows = [...dirty].map((s) => store.stocks.get(s)).filter(Boolean).map(diffOf).filter(Boolean);
     const ix = [...dirtyIx].map((c) => store.indices.get(c));
     dirty.clear(); dirtyIx.clear();
     const ts = Date.now();
+    const ixMsg = ix.length ? JSON.stringify({ type: 'ix', d: ix, ts }) : null;
     for (const ws of wss.clients) {
+      if (ws.resync) { // bị bỏ gói trước đó => gửi lại đầy đủ các mã đang theo dõi
+        if (send(ws, { type: 'snap', d: [...ws.subs].map((s) => store.stocks.get(s)).filter(Boolean), ts })) ws.resync = false;
+        continue;
+      }
       const d = rows.filter((r) => ws.subs.has(r.s));
-      if (d.length) send(ws, { type: 'q', d, ts });
-      if (ix.length) send(ws, { type: 'ix', d: ix, ts });
+      if (d.length) send(ws, { type: 'qd', d, ts });
+      if (ixMsg) send(ws, ixMsg);
     }
   }, config.flushMs);
 
-  setInterval(() => { const m = statusMsg(); for (const ws of wss.clients) send(ws, m); }, 2000);
+  setInterval(() => { const m = JSON.stringify(statusMsg()); for (const ws of wss.clients) send(ws, m); }, 5000);
   // Heartbeat: dọn kết nối chết
   setInterval(() => {
     for (const ws of wss.clients) { if (!ws.isAlive) { ws.terminate(); continue; } ws.isAlive = false; ws.ping(); }

@@ -31,7 +31,7 @@ export function MarketInfo({ onPick }: { onPick: (s: string) => void }) {
     let dead = false;
     const load = () => api<Market>('/market').then((x) => { if (!dead) { setD(x); setErr(''); } }).catch((e) => !dead && setErr(e.message));
     load();
-    const t = setInterval(load, 15_000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 30_000);
     return () => { dead = true; clearInterval(t); };
   }, []);
   if (!d) return <div className="page"><div className="muted">{err || 'Đang tổng hợp dữ liệu thị trường…'}</div></div>;

@@ -34,7 +34,7 @@ export function Root() {
       authRequired();
     }).catch(() => {});
     const onVis = () => { if (document.visibilityState === 'visible') ping(); };
-    const t = setInterval(ping, 15_000);
+    const t = setInterval(() => { if (!document.hidden) ping(); }, 30_000);
     addEventListener('focus', ping); document.addEventListener('visibilitychange', onVis);
     return () => { clearInterval(t); removeEventListener('focus', ping); document.removeEventListener('visibilitychange', onVis); };
   }, [user]);

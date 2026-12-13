@@ -530,7 +530,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     const get = () => api<TrendRes>(`/vn30f/trendma?symbol=${sym}&days=${days}&opts=${encodeURIComponent(JSON.stringify(opts))}`)
       .then((r) => { if (!dead) { setTmRes(r); requestAnimationFrame(() => redrawRef.current()); } }).catch(() => {});
     get();
-    const t = setInterval(get, 20_000);
+    const t = setInterval(() => { if (!document.hidden) get(); }, 30_000);
     return () => { dead = true; clearInterval(t); };
   }, [sym, tmOn, JSON.stringify(tmS)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sóng thần cần nến Ngày & Tuần (xu hướng đa khung) — tải khi bật, làm mới mỗi phút
@@ -540,7 +540,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     const get = (r: string) => getCandles(sym, r).catch(() => [] as Bar[]);
     const loadHtf = () => Promise.all([get('1D'), get('1W')]).then(([d, w]) => { if (!dead) { ewHtf.current = { sym, d, w }; render(); } }).catch(() => {});
     loadHtf();
-    const t = setInterval(loadHtf, 60_000);
+    const t = setInterval(() => { if (!document.hidden) loadHtf(); }, 5 * 60_000);
     return () => { dead = true; clearInterval(t); };
   }, [sym, ewS.enabled, render]);
   // Replay: render lại khi đổi vị trí; tự phát theo tốc độ
@@ -822,7 +822,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
       lastToday = j; apply(j);
     }).catch((e) => !dead && setFpInfo({ n: 0, est: 0, err: String(e) }));
     loadHist(); load();
-    const t = setInterval(load, tf === 86400 ? 5000 : 3000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, tf === 86400 ? 10_000 : 3000);
     const th = setInterval(loadHist, 10 * 60_000);
     return () => { dead = true; clearInterval(t); clearInterval(th); };
   }, [sym, res, fpS.enabled, fpS.days, fpAllowed, render]);
@@ -897,7 +897,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         schedRender();
       }).catch(() => {});
     };
-    const t = setInterval(sync, intraday ? 2500 : 5000);
+    const t = setInterval(() => { if (!document.hidden) sync(); }, intraday ? 3000 : 10_000);
     return () => { dead = true; clearInterval(t); };
   }, [sym, res, schedRender]);
 

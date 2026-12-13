@@ -100,9 +100,20 @@ export function Screener({ onPick, onQuickAlert, watch }: Props) {
 
   useEffect(() => {
     let dead = false;
-    const load = () => api('/screener').then((d) => { if (!dead) { setData(d); setErr(''); } }).catch((e) => !dead && setErr(e.message));
+    // chỉ tải các dòng thay đổi kể từ lần trước (tiết kiệm băng thông); tab ẩn thì tạm dừng
+    let ver = 0; const rows = new Map<string, any>();
+    const load = () => {
+      if (document.hidden && ver) return;
+      api(`/screener?v=${ver}`).then((d) => {
+        if (dead) return;
+        if (d.full) rows.clear();
+        for (const r of d.rows) rows.set(r.s, r);
+        ver = d.v;
+        setData({ ...d, rows: [...rows.values()] }); setErr('');
+      }).catch((e) => !dead && setErr(e.message));
+    };
     load();
-    const t = setInterval(load, 3000); // cập nhật realtime 3s/lần
+    const t = setInterval(load, 5000); // cập nhật 5s/lần
     return () => { dead = true; clearInterval(t); };
   }, []);
 

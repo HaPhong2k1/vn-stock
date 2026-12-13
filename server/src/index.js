@@ -212,7 +212,9 @@ app.get('/api/admin/stats', asyncH(async (req) => {
     pending: [...auth.users.values()].filter((u) => !u.active).length, resetPending: paper.resetRequests().filter((r) => r.status === 'PENDING').length,
     activeToday: [...auth.users.values()].filter((u) => u.lastSeen > Date.now() - 86400_000).length,
     server: { cpu: perf.cpu, loopP99: perf.loopP99, loopMax: perf.loopMax, rssMB: Math.round(m.rss / 1e6), heapMB: Math.round(m.heapUsed / 1e6),
-      uptimeMin: Math.round(process.uptime() / 60), reqPerMin: perf.reqPerMin, analytics: analytics.stats },
+      uptimeMin: Math.round(process.uptime() / 60), reqPerMin: perf.reqPerMin, analytics: analytics.stats,
+      // băng thông: tổng từ lúc khởi động và tốc độ 60 phút gần nhất
+      bwMB: Math.round(bwTotal() / 1e5) / 10, bwHourMB: bw.hist.length ? Math.round((bwTotal() - bw.hist[0].b) / 1e5 * 60 / Math.max(1, (Date.now() - bw.hist[0].at) / 60_000)) / 10 : null },
     storage: storage.kind, feed: provider.status.connected, session: sessionOf(),
   };
 }));
@@ -220,18 +222,31 @@ app.get('/api/admin/stats', asyncH(async (req) => {
 const owner = (req) => 'u:' + req.user.username; // cảnh báo gắn với tài khoản (dùng được trên mọi thiết bị)
 const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
 
-// Bộ lọc: ~1,8 MB JSON — dựng & nén 1 lần mỗi 2 giây rồi dùng chung cho mọi người (trước đây mỗi người, mỗi 3 giây)
-let scrCache = { at: 0, json: '', gz: null };
+// Bộ lọc: ~1,8 MB JSON (~210 KB nén). Để tiết kiệm băng thông: dựng lại tối đa 2 giây/lần, đánh số phiên bản từng dòng;
+// trình duyệt gửi ?v=<phiên bản đã có> và chỉ nhận các dòng thay đổi (đầu tiên / quá cũ => nhận đủ).
+const scr = { at: 0, ver: 0, rows: new Map(), meta: {} }; // sym -> { json, ver }
+const scrBuild = () => {
+  if (Date.now() - scr.at < 2000) return;
+  scr.at = Date.now();
+  const ver = scr.ver + 1; let changed = false;
+  for (const r of analytics.rows()) {
+    const json = JSON.stringify(r), cur = scr.rows.get(r.s);
+    if (!cur || cur.json !== json) { scr.rows.set(r.s, { json, ver }); changed = true; }
+  }
+  if (changed) scr.ver = ver;
+  scr.meta = { asOf: daily.asOf, loading: daily.loading, progress: daily.progress };
+};
 app.get('/api/screener', (req, res) => {
   try {
     proOnly(req); // Bộ lọc & Tín hiệu: quản trị viên + thành viên
-    if (Date.now() - scrCache.at > 2000) {
-      const json = JSON.stringify({ asOf: daily.asOf, loading: daily.loading, progress: daily.progress, rows: analytics.rows() });
-      scrCache = { at: Date.now(), json, gz: zlib.gzipSync(json, { level: 6 }) };
-    }
+    scrBuild();
+    const since = Number(req.query.v) || 0;
+    const full = !since || since > scr.ver;
+    const rows = [];
+    for (const x of scr.rows.values()) if (full || x.ver > since) rows.push(x.json);
+    const json = `{"v":${scr.ver},"full":${full},"asOf":${JSON.stringify(scr.meta.asOf ?? null)},"loading":${!!scr.meta.loading},"progress":${JSON.stringify(scr.meta.progress ?? null)},"rows":[${rows.join(',')}]}`;
     res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store');
-    if (/\bgzip\b/.test(req.get('accept-encoding') || '')) { res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); return res.end(scrCache.gz); }
-    res.end(scrCache.json);
+    res.end(json); // nén gzip bởi middleware compression
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 app.get('/api/signals', wrap(() => analytics.signals));
@@ -293,11 +308,18 @@ app.get('/api/history', async (req, res) => {
 // Phục vụ frontend đã build (web/dist)
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist));
+  // file JS/CSS có mã băm trong tên => cho trình duyệt giữ 1 năm, không tải lại mỗi lần mở trang
+  app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '365d' }));
+  app.use(express.static(dist, { maxAge: '1h' }));
   app.get(/^(?!\/api|\/ws).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
 const server = http.createServer(app);
+// Đếm băng thông gửi đi thật (byte qua socket, đã nén) — gói miễn phí của Render giới hạn 5 GB/tháng
+const bw = { closed: 0, live: new Set(), start: Date.now(), hist: [] };
+server.on('connection', (sock) => { bw.live.add(sock); sock.on('close', () => { bw.closed += sock.bytesWritten; bw.live.delete(sock); }); });
+const bwTotal = () => { let t = bw.closed; for (const s of bw.live) t += s.bytesWritten; return t; };
+setInterval(() => { bw.hist.push({ at: Date.now(), b: bwTotal() }); if (bw.hist.length > 61) bw.hist.shift(); }, 60_000).unref();
 const hub = createHub(server, store, provider, console, {
   authenticate: (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE)),
   // Kiểm tra lại phiên của kết nối đang mở (bị đăng xuất / đăng nhập nơi khác => đóng): null = còn hiệu lực

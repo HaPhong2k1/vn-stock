@@ -60,7 +60,8 @@ const perf = { cpu: 0, loopP99: 0, loopMax: 0, reqs: 0, reqPerMin: 0 };
   }, 15_000).unref(); }
 
 // ---- Đăng nhập
-const ipOf = (req) => req.ip || '';
+// Sau Cloudflare: IP thật của người dùng nằm ở header CF-Connecting-IP (chỉ tin khi bật BEHIND_CLOUDFLARE=1)
+const ipOf = (req) => (process.env.BEHIND_CLOUDFLARE === '1' && req.get('cf-connecting-ip')) || req.ip || '';
 const setCookie = (req, res, token, maxAgeSec) => res.setHeader('Set-Cookie',
   `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${req.secure ? '; Secure' : ''}`);
 const who = (req) => auth.resolve(readCookie(req.headers.cookie, COOKIE));
@@ -328,7 +329,8 @@ const hub = createHub(server, store, provider, console, {
 analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
 alerts.onFire((ev, a) => hub.sendTo(ev.owner, { type: 'alert', d: ev, alert: a }));
 paper.onEvent((username, ev) => hub.sendTo('u:' + username, { type: 'paper', d: ev }));
-server.listen(config.port, () => console.log(`[server] http://localhost:${config.port} (provider=${config.provider})`));
+// HOST=127.0.0.1: chỉ nhận kết nối từ chính máy (qua Cloudflare Tunnel), máy khác trong mạng nội bộ không truy cập trực tiếp được
+server.listen(config.port, process.env.HOST || undefined, () => console.log(`[server] http://${process.env.HOST || 'localhost'}:${config.port} (provider=${config.provider})`));
 startKeepAlive();
 provider.start()
   .then(async () => { daily.schedule(() => store.allSymbols()); await ticks.pin(store.groups.PS || []); ticks.maybeCollectDaily(); })

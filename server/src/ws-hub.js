@@ -44,7 +44,7 @@ export function createHub(server, store, provider, log = console, { authenticate
     const who = authenticate ? authenticate(req) : null;
     if (authenticate && !who) { ws.close(4401, 'auth'); return; }
     if (who) { ws.user = who.user.username; ws.owner = 'u:' + who.user.username; ws.sid = who.session.id; }
-    ws.since = Date.now(); ws.ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    ws.since = Date.now(); ws.ip = String((process.env.BEHIND_CLOUDFLARE === '1' && req.headers['cf-connecting-ip']) || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     ws.ua = String(req.headers['user-agent'] || '').slice(0, 160);
     ws.subs = new Set();
     ws.isAlive = true;

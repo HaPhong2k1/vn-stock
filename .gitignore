@@ -2,3 +2,5 @@ node_modules
 dist
 data/
 *.tsbuildinfo
+deploy/windows/.env
+deploy/windows/logs/

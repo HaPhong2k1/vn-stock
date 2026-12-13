@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import App from '../App';
 import { feed } from '../lib/feed';
 import { normPhone, markKicked, authRequired, type User } from '../lib/api';
-import { setMeRole } from '../lib/me';
+import { setMeRole, setFeatures } from '../lib/me';
 
 type Me = { user: User } | { setup: boolean } | null;
 
@@ -12,6 +12,7 @@ export function Root() {
   const check = () => fetch('/api/auth/me').then(async (r) => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok && j.elsewhere) markKicked();
+    if (r.ok) setFeatures(j.features);
     setMe(r.ok ? { user: j.user } : { setup: !!j.setup });
   }).catch(() => setMe({ setup: false }));
   useEffect(() => { check(); }, []);
@@ -65,7 +66,7 @@ function Login({ setup, onDone }: { setup: boolean; onDone: (u: User) => void })
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(f) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `Lỗi ${r.status}`);
-      if (j.user) onDone(j.user);
+      if (j.user) { setFeatures(j.features); onDone(j.user); }
       else if (j.pending) { setMsg({ ok: 'Đã gửi đăng ký. Tài khoản sẽ dùng được sau khi quản trị viên duyệt.' }); setMode('login'); setF({ ...f, password: '', password2: '' }); }
       else { setMsg({ ok: 'Đăng ký thành công, hãy đăng nhập.' }); setMode('login'); }
     } catch (err: any) { setMsg({ err: err.message }); }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { feature } from '../lib/me';
 import { api, ALERT_LABELS, SIGNAL_LABELS, type Alert, type AlertEvent, type Signal } from '../lib/api';
 import { feed } from '../lib/feed';
 import { useNotices, markRead, isRead, clearLocal } from '../lib/notices';
@@ -41,7 +42,7 @@ export function Alerts({ initialSym, onPick, onGo }: Props) {
   };
   useEffect(() => {
     reload();
-    api<Signal[]>('/signals').then(setSignals).catch(() => {});
+    if (feature('signals')) api<Signal[]>('/signals').then(setSignals).catch(() => {});
     const a = feed.onAlert(() => reload());
     const b = feed.onSignal((s) => setSignals((x) => [s, ...x].slice(0, 300)));
     return () => { a(); b(); };
@@ -117,7 +118,7 @@ export function Alerts({ initialSym, onPick, onGo }: Props) {
             {!hist.length && <li className="muted">Chưa có.</li>}
           </ul>
         </section>
-        <section className="card">
+        {feature('signals') && <section className="card">
           <h3>Tín hiệu toàn thị trường hôm nay <span className="muted">(realtime)</span></h3>
           <ul className="feedlist">
             {signals.map((s) => (
@@ -130,7 +131,7 @@ export function Alerts({ initialSym, onPick, onGo }: Props) {
             ))}
             {!signals.length && <li className="muted">Chưa có tín hiệu (chỉ phát sinh trong giờ giao dịch).</li>}
           </ul>
-        </section>
+        </section>}
       </div>
     </div>
   );

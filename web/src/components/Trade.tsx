@@ -17,7 +17,7 @@ interface PsPos { sym: string; code: string; side: 'LONG' | 'SHORT'; qty: number
 interface Ledger { id: string; at: number; kind: string; amount: number; balance: number; note: string }
 interface Account {
   capital: number; cash: number; buyingPower: number; holdCash: number; stockValue: number; psUnreal: number; psMargin: number; nav: number;
-  pnl: number; pnlPct: number; todayPnl: number; realized: number; fees: number; sessions: Record<string, string>; resets: number; createdAt: number;
+  pnl: number; pnlPct: number; todayPnl: number; realized: number; fees: number; sessions: Record<string, string>; rev?: number; resets: number; createdAt: number;
   rules: { feeBuy: number; feeSell: number; taxSell: number; psMult: number; psIM: number; psFee: number; psTax: number };
   stocks: Pos[]; ps: PsPos[]; orders: Order[]; orderHistory: Order[]; trades: Trade[]; ledger: Ledger[]; navHistory: { day: string; nav: number }[];
   resetReq: { capital: number; note: string; at: number; status: string; by?: string; doneAt?: number } | null; orderTypes: Record<string, string[]>;
@@ -69,7 +69,17 @@ export function TradeView({ onSubs, onOpenChart, isAdmin = false }: { onSubs: (s
   useEffect(() => { try { localStorage.setItem('tradeTkW', String(tkW)); localStorage.setItem('tradeTkHide', tkHide ? '1' : '0'); } catch { /* */ } }, [tkW, tkHide]);
   const ticket = useRef<{ fill: (p: Partial<{ side: 'B' | 'S'; price: number; qty: number; type: string }>) => void } | null>(null);
 
-  const load = () => api<Account>('/paper').then((a) => { setAcc(a); setErr(''); }).catch((e) => setErr(e.message));
+  // gửi kèm rev: tài khoản không đổi thì server bỏ các danh sách lịch sử (tiết kiệm băng thông), giữ bản đang có
+  const revRef = useRef(0);
+  useEffect(() => { revRef.current = acc?.rev || 0; }, [acc]);
+  const load = () => api<Account & { partial?: boolean }>(`/paper?rev=${revRef.current}`).then((a) => {
+    setAcc((prev) => {
+      if (!a.partial || !prev) return a;
+      const nh = prev.navHistory.slice(); if (nh.length) nh[nh.length - 1] = { ...nh[nh.length - 1], nav: Math.round(a.nav) };
+      return { ...prev, ...a, navHistory: nh };
+    });
+    setErr('');
+  }).catch((e) => setErr(e.message));
   useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 5000); const off = feed.onPaper(() => load()); return () => { clearInterval(t); off(); }; }, []);
   useEffect(() => { try { localStorage.setItem('tradeMarket', market); localStorage.setItem('tradeSym', sym); } catch { /* */ } }, [market, sym]);
   // nhận giá realtime cho mã đang đặt + các mã trong danh mục

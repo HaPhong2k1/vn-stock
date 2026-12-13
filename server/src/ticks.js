@@ -55,8 +55,9 @@ const serialize = (b) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, auction: b.a
 const deserialize = (d) => ({ ...d, rows: new Map(d.rows.map((r) => [r[0].toFixed(2), [...r]])) });
 
 export class TickCollector {
-  constructor(store, storage, log = console) {
-    this.store = store; this.storage = storage; this.log = log;
+  /** persist=false: chỉ giữ trong bộ nhớ (băng chuyền lệnh khớp), không ghi footprint lên database */
+  constructor(store, storage, log = console, { persist = true } = {}) {
+    this.store = store; this.storage = storage; this.log = log; this.persist = persist;
     this.syms = new Map();
     this.day = vnDate();
     this.session = this.sessionDay();
@@ -64,8 +65,10 @@ export class TickCollector {
     this.startedAt = Math.floor(Date.now() / 1000);
     store.on('stock', (st) => this.onStockEvent(st));
     setInterval(() => this.gc(), 5 * 60_000).unref();
-    setInterval(() => this.persistPinned().catch((e) => this.log.warn('[ticks] lưu phút lỗi', e.message)), 60_000).unref();
-    setInterval(() => this.maybeCollectDaily(), 10 * 60_000).unref();
+    if (persist) {
+      setInterval(() => this.persistPinned().catch((e) => this.log.warn('[ticks] lưu phút lỗi', e.message)), 60_000).unref();
+      setInterval(() => this.maybeCollectDaily(), 10 * 60_000).unref();
+    }
   }
 
   sessionDay() { return todayStarted() ? vnDate() : prevTradingDay(); }
@@ -73,7 +76,7 @@ export class TickCollector {
   rollDay() {
     if (vnDate() === this.day) return;
     // sang ngày mới: lưu nốt dữ liệu phái sinh của phiên cũ rồi xoá bộ nhớ
-    this.persistPinned().catch(() => {});
+    if (this.persist) this.persistPinned().catch(() => {});
     for (const [s, e] of this.syms) if (!e.pinned) this.syms.delete(s); else this.resetEntry(e);
     this.day = vnDate();
   }
@@ -90,7 +93,7 @@ export class TickCollector {
       // phiên mới bắt đầu (9:00): lưu dữ liệu phái sinh của phiên cũ dưới đúng ngày cũ rồi làm mới
       const old = this.session;
       for (const e of this.syms.values()) {
-        if (e.pinned && e.min.size) {
+        if (this.persist && e.pinned && e.min.size) {
           const bars = [...e.min.values()].sort((a, b) => a.t - b.t).map(serialize);
           const prof = { ...serialize(merge(bars.map(deserialize), dayBarTime(old))), est: e.estVol > e.exactVol };
           this.storage.fpSave(e.sym, 'M', old, { bars, estVol: e.estVol, exactVol: e.exactVol }).catch(() => {});

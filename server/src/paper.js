@@ -538,8 +538,10 @@ export class PaperTrading {
   nav(a) { return a.cash + this.stockValue(a) + this.psUnreal(a); }
 
   /** Toàn bộ thông tin tài khoản cho màn hình giao dịch */
-  view(username) {
+  /** since = bản tài khoản trình duyệt đang có (rev): nếu không đổi thì bỏ các danh sách lịch sử nặng (tiết kiệm băng thông) */
+  view(username, since) {
     const a = this.get(username), today = vnDate(), holds = this.holds(a);
+    const rev = a.updatedAt || 0, same = since && Number(since) === rev;
     const stocks = Object.entries(a.stocks).map(([sym, p]) => {
       const st = this.store.stocks.get(sym), last = num(st?.last) || num(st?.ref) || p.avg;
       const avail = this.stockAvail(p, today);
@@ -560,11 +562,13 @@ export class PaperTrading {
       username, capital: a.capital, createdAt: a.createdAt, resets: a.resets || 0, resetReq: a.resetReq || null, rules: RULES, sessions: Object.fromEntries(['HOSE', 'HNX', 'UPCOM', 'PS'].map((ex) => [ex, this.exSess(ex)])),
       cash: a.cash, buyingPower: this.buyingPower(a), holdCash: holds.cash, stockValue, psUnreal, psMargin, nav,
       pnl: nav - a.capital, pnlPct: ((nav - a.capital) / a.capital) * 100, todayPnl: nav - prevNav, realized: a.realized, fees: a.fees,
-      stocks, ps,
-      orders: a.orders.filter((o) => o.day === today || o.status === 'PENDING' || o.status === 'WAITING').slice(0, 200), orderTypes: ORDER_TYPES,
-      orderHistory: a.orders.slice(0, 300), trades: a.trades.slice(0, 300), ledger: a.ledger.slice(0, 500),
-      navHistory: [...a.nav, { day: today, nav: Math.round(nav) }],
-      stats: this.stats(a),
+      stocks, ps, rev,
+      ...(same ? { partial: true } : {
+        orders: a.orders.filter((o) => o.day === today || o.status === 'PENDING' || o.status === 'WAITING').slice(0, 200), orderTypes: ORDER_TYPES,
+        orderHistory: a.orders.slice(0, 300), trades: a.trades.slice(0, 300), ledger: a.ledger.slice(0, 500),
+        navHistory: [...a.nav, { day: today, nav: Math.round(nav) }],
+        stats: this.stats(a),
+      }),
     };
   }
 

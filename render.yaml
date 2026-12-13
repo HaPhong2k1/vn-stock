@@ -14,6 +14,8 @@ services:
         value: 22.12.0
       - key: PROVIDER
         value: vps
+      # Chức năng tốn băng thông, mặc định TẮT để vừa 5 GB/tháng miễn phí. Muốn bật: thêm biến = 1
+      # FOOTPRINT (Footprint), TRENDMA (chỉ báo Theo xu hướng MA), SIGNALS (tín hiệu mua/bán toàn thị trường)
       # Chuỗi kết nối Postgres (VD Neon miễn phí) để lưu cảnh báo bền vững. Nhập trong Render > Environment.
       - key: DATABASE_URL
         sync: false

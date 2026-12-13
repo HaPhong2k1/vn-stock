@@ -33,7 +33,7 @@ daily.loadCache();
 const analytics = new Analytics(store, daily);
 const storage = await createStorage();
 const alerts = new AlertEngine(store, analytics, storage);
-const ticks = new TickCollector(store, storage);
+const ticks = new TickCollector(store, storage, console, { persist: config.features.footprint });
 provider.ticks = ticks;
 const candles = new Candles(store, ticks, daily);
 const trendMa = new TrendMa(store, candles);
@@ -70,13 +70,13 @@ const asyncH = (fn) => async (req, res) => { try { res.json(await fn(req, res));
 app.get('/api/auth/me', (req, res) => {
   const w = who(req);
   if (!w) return res.status(401).json({ error: 'Chưa đăng nhập', auth: true, setup: auth.needsSetup, elsewhere: auth.kickedElsewhere(readCookie(req.headers.cookie, COOKIE)) });
-  res.json({ user: auth.publicUser(w.user) });
+  res.json({ user: auth.publicUser(w.user), features: config.features });
 });
 app.post('/api/auth/login', asyncH(async (req, res) => {
   const { token, user } = await auth.login(req.body?.username, req.body?.password, { ip: ipOf(req), ua: req.get('user-agent') });
   hub.kick((ws) => ws.user === user.username, 4402, 'elsewhere'); // đẩy phiên ở trình duyệt khác ra
   setCookie(req, res, token, 30 * 86400);
-  return { user: auth.publicUser(user) };
+  return { user: auth.publicUser(user), features: config.features };
 }));
 app.post('/api/auth/logout', asyncH(async (req, res) => {
   await auth.logout(readCookie(req.headers.cookie, COOKIE)); setCookie(req, res, '', 0); return { ok: true };
@@ -156,13 +156,14 @@ app.get('/api/sectors', asyncH(async () => SECTORS.map((g) => ({ ...g, syms: g.s
 
 // ---- Chỉ báo phái sinh "Theo xu hướng MA" (khung 5 phút lọc theo xu hướng 4 giờ / ngày) & kiểm định
 app.get('/api/vn30f/trendma', asyncH(async (req) => {
+  if (!config.features.trendma) throw Object.assign(new Error('Chỉ báo đã tắt'), { status: 404 });
   let raw = {}; try { raw = JSON.parse(String(req.query.opts || '{}')); } catch { /* bỏ qua */ }
   const opts = Object.fromEntries(Object.entries(raw).filter(([k]) => TM_KEYS.includes(k)));
   return trendMa.compute(String(req.query.symbol || 'VN30F1M'), { days: Number(req.query.days) || 120, opts });
 }));
 
 // ---- Giao dịch giả lập
-app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username)));
+app.get('/api/paper', asyncH(async (req) => paper.view(req.user.username, req.query.rev)));
 app.post('/api/paper/orders', asyncH(async (req) => { const o = paper.place(req.user.username, req.body || {}); return { order: o, account: paper.view(req.user.username) }; }));
 app.delete('/api/paper/orders/:id', asyncH(async (req) => { paper.cancel(req.user.username, req.params.id); return paper.view(req.user.username); }));
 // Làm lại tài khoản: quản trị viên làm ngay; người dùng gửi yêu cầu chờ quản trị viên duyệt
@@ -281,6 +282,7 @@ const TF = new Set([60, 300, 900, 1800, 3600, 86400]);
 app.get('/api/footprint', async (req, res) => {
   try {
     proOnly(req); // Footprint: quản trị viên + thành viên
+    if (!config.features.footprint) throw Object.assign(new Error('Footprint đã tắt'), { status: 404 });
     const tf = Number(req.query.tf) || 60;
     if (!TF.has(tf)) throw Object.assign(new Error('tf không hợp lệ'), { status: 400 });
     // scope=hist&days=N: các phiên TRƯỚC (từ database, N phiên gần nhất); mặc định: phiên hôm nay
@@ -326,12 +328,12 @@ const hub = createHub(server, store, provider, console, {
   // Kiểm tra lại phiên của kết nối đang mở (bị đăng xuất / đăng nhập nơi khác => đóng): null = còn hiệu lực
   recheck: (ws) => (auth.sessions.has(ws.sid) && auth.users.get(ws.user)?.active ? null : auth.hasSession(ws.user) ? 4402 : 4401),
 });
-analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
+if (config.features.signals) analytics.on('signal', (sig) => hub.broadcast({ type: 'sig', d: sig }));
 alerts.onFire((ev, a) => hub.sendTo(ev.owner, { type: 'alert', d: ev, alert: a }));
 paper.onEvent((username, ev) => hub.sendTo('u:' + username, { type: 'paper', d: ev }));
 // HOST=127.0.0.1: chỉ nhận kết nối từ chính máy (qua Cloudflare Tunnel), máy khác trong mạng nội bộ không truy cập trực tiếp được
 server.listen(config.port, process.env.HOST || undefined, () => console.log(`[server] http://${process.env.HOST || 'localhost'}:${config.port} (provider=${config.provider})`));
 startKeepAlive();
 provider.start()
-  .then(async () => { daily.schedule(() => store.allSymbols()); await ticks.pin(store.groups.PS || []); ticks.maybeCollectDaily(); })
+  .then(async () => { daily.schedule(() => store.allSymbols()); await ticks.pin(store.groups.PS || []); if (config.features.footprint) ticks.maybeCollectDaily(); })
   .catch((e) => { console.error('[provider] khởi động lỗi', e); });

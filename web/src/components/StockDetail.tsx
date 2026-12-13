@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { isPro } from '../lib/me';
+import { isPro, feature } from '../lib/me';
 import { createChart, type IChartApi, type ISeriesApi, type SeriesMarker, type UTCTimestamp, LineStyle, PriceScaleMode } from 'lightweight-charts';
 import { sma, rsi, macd, bollinger, crossUp, crossDown } from '../../../shared/indicators.js';
 import { useStock } from '../lib/hooks';
@@ -215,6 +215,8 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   const bars = useRef<Bar[]>([]);
   const lastTot = useRef(0);
   const admin = isPro(); // SMC / Sóng thần / Footprint: quản trị viên + thành viên
+  const fpOn = admin && feature('footprint'); // Footprint có thể bị tắt trên server để tiết kiệm băng thông
+  const tmFeat = feature('trendma');
   const [smcS, setSmcS] = useState<SmcSettings>(() => ({ ...load('smc', SMC_UI_DEFAULTS), ...(admin ? {} : { enabled: false }) }));
   const [ema, setEma] = useState(() => load('emaCross', { enabled: false, showBt: false }));
   const [bt, setBt] = useState<BtOptions>(() => load('btOpts', BT_DEFAULTS as BtOptions));
@@ -245,7 +247,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   useEffect(() => saveLS('btOpts', { ...bt, end: undefined }), [bt]);
   const overlay = useRef<HTMLCanvasElement>(null);
   const drawState = useRef<{ smc: any; idx: Map<number, number>; fill: any; fp: FpDraw | null; ew?: EwResult | null }>({ smc: null, idx: new Map(), fill: null, fp: null });
-  const [fpS, setFpS] = useState<FpSettings>(() => ({ ...load('fp', FP_UI_DEFAULTS), ...(admin ? {} : { enabled: false }) }));
+  const [fpS, setFpS] = useState<FpSettings>(() => ({ ...load('fp', FP_UI_DEFAULTS), ...(fpOn ? {} : { enabled: false }) }));
   useEffect(() => saveLS('fp', fpS), [fpS]);
   const [fpOpen, setFpOpen] = useState(false);
   const [fpInfo, setFpInfo] = useState<{ n: number; est: number; days?: number; err?: string } | null>(null);
@@ -522,7 +524,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     if (r && r.to < n + rightPad() - 2) { const nr = { from: r.from, to: n + rightPad() }; x.chart.timeScale().setVisibleLogicalRange(nr); x.chart2.timeScale().setVisibleLogicalRange(nr); }
   }, [ewS.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Theo xu hướng MA: tải tín hiệu + kiểm định từ server (20 giây/lần) — chỉ khung 5 phút
-  const tmOn = tmS.enabled && st?.ex === 'PS' && res === '5';
+  const tmOn = tmFeat && tmS.enabled && st?.ex === 'PS' && res === '5';
   useEffect(() => {
     if (!tmOn) { setTmRes(null); return; }
     let dead = false;
@@ -792,7 +794,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
     { id: 'ew', name: 'Sóng thần (Elliott Wave Analyzer Pro)', desc: 'Sóng Elliott 1-5 / A-B-C / tam giác / WXY, vùng MUA-BÁN, mục tiêu, dừng lỗ, khuyến nghị', on: ewS.enabled, toggle: () => setEwS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'fp', name: 'Footprint (Bid x Ask)', desc: 'KL mua/bán chủ động theo từng mức giá', on: fpS.enabled, toggle: () => setFpS((v) => ({ ...v, enabled: !v.enabled })), group: 'special' },
     { id: 'emax', name: `EMA cross ${bt.fast}/${bt.slow} BUY/SELL + Backtest`, desc: 'Chiến lược giao cắt EMA (che_trader)', on: ema.enabled, toggle: () => setEma((v: any) => ({ ...v, enabled: !v.enabled })), group: 'special' },
-  ] as BuiltIn[]).filter((b) => admin || !['smc', 'ew', 'fp'].includes(b.id));
+  ] as BuiltIn[]).filter((b) => (admin || !['smc', 'ew', 'fp'].includes(b.id)) && (fpOn || b.id !== 'fp'));
 
   // Tải dữ liệu footprint & cập nhật định kỳ (3s khung phút, 5s khung ngày)
   const fpAllowed = FP_TF[res] !== undefined;
@@ -909,7 +911,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
   };
 
   const pc = (p: any) => (st ? priceClass(p, st) : '');
-  const activeInd = MAS.filter((m) => ov[m.k]).length + (ov.bb ? 1 : 0) + (ov.signals ? 1 : 0) + inds.length + [smcS.enabled, ewS.enabled, tmS.enabled && st?.ex === 'PS', fpS.enabled, ema.enabled].filter(Boolean).length;
+  const activeInd = MAS.filter((m) => ov[m.k]).length + (ov.bb ? 1 : 0) + (ov.signals ? 1 : 0) + inds.length + [smcS.enabled, ewS.enabled, tmOn, fpS.enabled, ema.enabled].filter(Boolean).length;
   const f2 = (v?: number | null) => (v === null || v === undefined ? '—' : v.toFixed(2));
   return (
     <div className={`detail${full ? ' full' : ''}${embed ? ' embed' : ''}`}>
@@ -963,18 +965,18 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
         <button className={ewS.enabled ? 'on' : ''} onClick={() => setEwS({ ...ewS, enabled: !ewS.enabled })} title="Elliott Wave Analyzer Pro: nhận dạng sóng Elliott, vùng mua/bán, mục tiêu">🌊 Sóng thần</button>
         <button className="gear" onClick={() => setEwOpen((v) => !v)} title="Cài đặt Sóng thần">⚙</button>
         </>}
-        {st?.ex === 'PS' && <>
+        {tmFeat && st?.ex === 'PS' && <>
           <button className={tmS.enabled ? 'on' : ''} title={res === '5' ? 'Theo xu hướng MA: vào lệnh khi giá 5 phút cắt MA20 CÙNG CHIỀU xu hướng khung lớn (4 giờ/Ngày), thoát khi cắt MA10; khung lớn không rõ xu hướng => CHỜ. Kèm kiểm định tỷ lệ thắng' : 'Chỉ báo dành cho khung 5 phút — bấm để chuyển sang 5 phút'}
             onClick={() => { const on = !tmS.enabled; setTmS({ ...tmS, enabled: on }); if (on) { if (res !== '5') setRes('5'); setOv((o: any) => ({ ...o, ma10: true, ma20: true })); } }}>🧭 Theo xu hướng MA</button>
           <button className="gear" onClick={() => setTmOpen((v) => !v)} title="Cài đặt Theo xu hướng MA">⚙</button>
         </>}
-        {admin && <><button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
+        {fpOn && <><button className={fpS.enabled ? 'on' : ''} disabled={!fpAllowed} title={fpAllowed ? 'Footprint: KL mua/bán chủ động theo từng mức giá' : 'Footprint không hỗ trợ khung Tuần'}
           onClick={() => setFpS({ ...fpS, enabled: !fpS.enabled })}>👣 Footprint</button>
         <button className="gear" onClick={() => setFpOpen((v) => !v)} title="Cài đặt Footprint">⚙</button></>}
         <button className={ema.enabled ? 'on' : ''} onClick={() => setEma({ ...ema, enabled: !ema.enabled })}><i style={{ background: '#00BCD4' }} />EMA {bt.fast}/{bt.slow} BUY/SELL</button>
         {ema.enabled && !compact && <button className={ema.showBt ? 'on' : ''} onClick={() => setEma({ ...ema, showBt: !ema.showBt })}>📈 Backtest</button>}
       </div>}
-      {admin && fpOpen && (
+      {fpOn && fpOpen && (
         <div className="smc-panel">
           <div className="smc-grid">
             <label>Hiển thị <select value={fpS.mode} onChange={(e) => setFpS({ ...fpS, mode: e.target.value as FpSettings['mode'], enabled: true })}>
@@ -1000,7 +1002,7 @@ export function StockDetail({ sym, onClose, wide, onWide, full, onFull, onPick, 
           </div>
         </div>
       )}
-      {tmOpen && st?.ex === 'PS' && (
+      {tmFeat && tmOpen && st?.ex === 'PS' && (
         <div className="smc-panel">
           <div className="smc-grid">
             <label title="Khung lớn dùng để xác định xu hướng chung. TĂNG khi giá > MA20 và MA10 > MA20 (đã đóng nến); GIẢM ngược lại; còn lại = sideway => CHỜ">Xu hướng chung <select value={tmS.trend} onChange={(e) => setTmS({ ...tmS, trend: e.target.value as typeof tmS.trend, enabled: true })}>

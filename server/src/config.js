@@ -1,5 +1,11 @@
 // Cấu hình qua biến môi trường
 export const config = {
+  // Chức năng tốn băng thông — mặc định TẮT (dùng cá nhân trên Render miễn phí 5 GB/tháng). Bật lại: đặt biến = 1
+  features: {
+    footprint: process.env.FOOTPRINT === '1', // Footprint: thu thập & lưu dữ liệu khớp lệnh từng phút lên database
+    trendma: process.env.TRENDMA === '1',     // chỉ báo phái sinh "Theo xu hướng MA" (MA10/MA20, tính trên server)
+    signals: process.env.SIGNALS === '1',     // phát tín hiệu mua/bán (cắt MA20…) realtime tới mọi trình duyệt
+  },
   port: Number(process.env.PORT || 8080),
   // vps = dữ liệu thật (VPS public feed), sim = giả lập để demo ngoài giờ giao dịch
   provider: process.env.PROVIDER || 'vps',

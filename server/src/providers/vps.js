@@ -1,4 +1,4 @@
-import io from 'socket.io-client';
+import { io } from 'socket.io-client'; // VPS đã lên socket.io v4 (12/2026) — client v2 không kết nối được
 import { config } from '../config.js';
 import { isTradingActive } from '../market-hours.js';
 
@@ -216,7 +216,11 @@ export class VpsProvider {
       this.resync().catch(() => {});
     });
     s.on('disconnect', (why) => { this.status.connected = false; this.status.reconnects++; this.log.warn('[vps] disconnect', why); });
-    s.on('connect_error', (e) => { this.status.errors++; this.log.warn('[vps] connect_error', e.message); });
+    s.on('connect_error', (e) => {
+      this.status.errors++;
+      this.status.lastError = `${e.message}${e.description?.message ? ' · ' + e.description.message : ''}`;
+      this.log.warn('[vps] connect_error', this.status.lastError);
+    });
 
     const onStock = (d) => {
       const x = d?.data ?? d;
